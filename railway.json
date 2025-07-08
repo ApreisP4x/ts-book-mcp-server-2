@@ -1,0 +1,47 @@
+{
+  "$schema": "https://railway.app/railway.schema.json",
+  "build": {
+    "builder": "NIXPACKS",
+    "buildCommand": "npm run build",
+    "watchPatterns": [
+      "src/**/*",
+      "books/**/*",
+      "package.json",
+      "tsconfig.json"
+    ]
+  },
+  "deploy": {
+    "startCommand": "npm run start:production",
+    "healthcheckPath": "/health",
+    "healthcheckTimeout": 30,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 3
+  },
+  "environment": {
+    "NODE_ENV": "production",
+    "HOST": "0.0.0.0",
+    "PORT": "$PORT"
+  },
+  "variables": {
+    "CONFIG_PATH": {
+      "description": "Path to the book configuration YAML file",
+      "default": "./books/structure.yaml"
+    },
+    "RATE_LIMIT_POINTS": {
+      "description": "Number of requests allowed per duration",
+      "default": "200"
+    },
+    "RATE_LIMIT_DURATION": {
+      "description": "Rate limit window in seconds",
+      "default": "60"
+    },
+    "RATE_LIMIT_BLOCK_DURATION": {
+      "description": "Block duration in seconds when rate limit exceeded",
+      "default": "60"
+    },
+    "ALLOWED_ORIGINS": {
+      "description": "Comma-separated list of allowed CORS origins",
+      "default": "*"
+    }
+  }
+}
