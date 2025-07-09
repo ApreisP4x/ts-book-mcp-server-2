@@ -60,7 +60,8 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
     
     const clientInformation: OAuthClientInformationFull = {
       client_id: clientId,
-      client_secret: randomUUID(), // Generate secret for approved client
+      // Don't generate client_secret for public clients (token_endpoint_auth_method: 'none')
+      client_secret: undefined,
       client_id_issued_at: issuedAt,
       client_secret_expires_at: 0, // Never expires
       client_name: clientName,
@@ -78,7 +79,10 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       clientId,
       clientName,
       redirectUris,
-      scopeCount: requiredScopes.length
+      scopeCount: requiredScopes.length,
+      authMethod: clientInformation.token_endpoint_auth_method,
+      hasClientSecret: !!clientInformation.client_secret,
+      isPublicClient: clientInformation.token_endpoint_auth_method === 'none'
     });
     
     return clientInformation;
