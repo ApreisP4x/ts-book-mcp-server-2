@@ -401,29 +401,49 @@ class MCPResourceServer {
    */
   async initialize(): Promise<void> {
     try {
-      logger.info('Loading book configuration...');
+      logger.info('🔧 Starting server initialization...');
+      
+      // Step 1: Load book configuration
+      logger.info('📚 Loading book configuration...');
       this.config = await YamlUtils.loadBookConfig(this.configPath);
       
-      logger.info(`Loaded configuration for book: ${this.config.book.title} by ${this.config.book.author}`);
+      logger.info(`✅ Loaded configuration for book: ${this.config.book.title} by ${this.config.book.author}`);
+      logger.info(`📖 Book domain: ${this.config.book.domain}`);
+      logger.info(`🛠️ Available workflows: ${this.config.workflows.length}`);
       
-      // Setup OAuth authentication
+      // Step 2: Setup OAuth authentication
       if (process.env['ENABLE_OAUTH'] !== 'false') {
-        logger.info('Setting up OAuth authentication...');
-        await this.setupOAuth();
+        logger.info('🔐 Setting up OAuth authentication...');
+        try {
+          await this.setupOAuth();
+          logger.info('✅ OAuth authentication configured successfully');
+        } catch (oauthError) {
+          logger.error('❌ OAuth setup failed:', oauthError);
+          throw oauthError;
+        }
       } else {
-        logger.warn('OAuth authentication disabled');
+        logger.warn('⚠️ OAuth authentication disabled');
       }
       
-      // Connect MCP server to base transport
+      // Step 3: Connect MCP server to base transport
+      logger.info('🔗 Connecting MCP server to transport...');
       await this.server.connect(this.transport);
+      logger.info('✅ MCP server connected to transport');
       
-      // Setup tools
+      // Step 4: Setup tools
+      logger.info('🛠️ Setting up tools...');
       await this.setupTools();
+      logger.info('✅ Tools setup completed');
       
-      logger.info('MCP Resource Server initialized successfully');
+      logger.info('🎉 MCP Resource Server initialized successfully');
       
     } catch (error) {
-      logger.error('Failed to initialize server:', error);
+      logger.error('❌ Failed to initialize server:', error);
+      logger.error('📋 Initialization error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+        name: error instanceof Error ? error.name : 'Unknown'
+      });
       throw error;
     }
   }
@@ -461,7 +481,7 @@ class MCPResourceServer {
       this.setupMiddleware();
       this.setupRoutes();
 
-      // Start HTTP server
+      // Start HTTP server with better error handling
       const httpServer = this.app.listen(this.serverConfig.port, this.serverConfig.host, () => {
         logger.info('🚀 MCP Resource Server started successfully!');
         logger.info(`📊 Book: ${this.config.book.title} by ${this.config.book.author}`);
@@ -471,6 +491,20 @@ class MCPResourceServer {
         logger.info(`📋 Resource Metadata: http://${this.serverConfig.host}:${this.serverConfig.port}/.well-known/oauth-protected-resource`);
         logger.info(`💚 Health Check: http://${this.serverConfig.host}:${this.serverConfig.port}/health`);
         logger.info(`📚 Available workflows: ${this.config.workflows.map((w: any) => w.name).join(', ')}`);
+      });
+
+      // Handle server errors
+      httpServer.on('error', (error: any) => {
+        if (error.code === 'EADDRINUSE') {
+          logger.error(`❌ Port ${this.serverConfig.port} is already in use`);
+          logger.error('💡 Try using a different port or kill the process using this port');
+        } else if (error.code === 'EACCES') {
+          logger.error(`❌ Permission denied to bind to port ${this.serverConfig.port}`);
+          logger.error('💡 Try using a port number > 1024 or run with elevated privileges');
+        } else {
+          logger.error(`❌ Server error: ${error.message}`);
+        }
+        process.exit(1);
       });
 
       // Graceful shutdown handling
@@ -546,19 +580,64 @@ async function main(): Promise<void> {
   try {
     // Get config path from environment or use default
     const configPath = process.env['CONFIG_PATH'] || path.join(__dirname, '..', 'books', 'structure.yaml');
+    
+    // Railway provides PORT, fallback to 3000 for local development
     const port = parseInt(process.env['PORT'] || '3000');
     const host = process.env['HOST'] || '0.0.0.0';
     
-    logger.info('Starting MCP Resource Server...');
-    logger.info(`Using configuration: ${configPath}`);
-    logger.info(`Server will listen on: ${host}:${port}`);
+    logger.info('🚀 Starting MCP Resource Server...');
+    logger.info(`📁 Using configuration: ${configPath}`);
+    logger.info(`🌐 Server will listen on: ${host}:${port}`);
+    logger.info(`🔐 OAuth enabled: ${process.env['ENABLE_OAUTH'] !== 'false'}`);
+    logger.info(`🏗️ Environment: ${process.env['NODE_ENV'] || 'development'}`);
+    
+    // Log all critical environment variables for debugging
+    logger.info('🔧 Environment Variables:');
+    logger.info(`  PORT: ${process.env['PORT'] || 'not set (using 3000)'}`);
+    logger.info(`  HOST: ${process.env['HOST'] || 'not set (using 0.0.0.0)'}`);
+    logger.info(`  NODE_ENV: ${process.env['NODE_ENV'] || 'not set (using development)'}`);
+    logger.info(`  AUTH_SERVER_URL: ${process.env['AUTH_SERVER_URL'] || 'not set'}`);
+    logger.info(`  MCP_SERVER_URL: ${process.env['MCP_SERVER_URL'] || 'not set'}`);
+    logger.info(`  ENABLE_OAUTH: ${process.env['ENABLE_OAUTH'] || 'not set (default: true)'}`);
+    
+    // Check if config file exists
+    try {
+      const fs = require('fs');
+      if (!fs.existsSync(configPath)) {
+        logger.error(`❌ Configuration file not found: ${configPath}`);
+        logger.info('📂 Available files in books directory:');
+        try {
+          const booksDir = path.join(__dirname, '..', 'books');
+          const files = fs.readdirSync(booksDir);
+          files.forEach((file: string) => logger.info(`  - ${file}`));
+        } catch (dirError) {
+          logger.error('❌ Could not read books directory:', dirError);
+        }
+        process.exit(1);
+      }
+      logger.info(`✅ Configuration file found: ${configPath}`);
+    } catch (fsError) {
+      logger.error('❌ Error checking configuration file:', fsError);
+      process.exit(1);
+    }
+    
+    // Validate port is valid
+    if (isNaN(port) || port <= 0 || port > 65535) {
+      logger.error(`❌ Invalid port number: ${port}`);
+      process.exit(1);
+    }
     
     // Create and start server
     const server = new MCPResourceServer(configPath, { host, port });
     await server.start();
     
   } catch (error) {
-    logger.error('Failed to start MCP Resource Server:', error);
+    logger.error('❌ Failed to start MCP Resource Server:', error);
+    logger.error('📋 Error details:', {
+      message: error instanceof Error ? error.message : 'Unknown error',
+      stack: error instanceof Error ? error.stack : undefined,
+      name: error instanceof Error ? error.name : 'Unknown'
+    });
     process.exit(1);
   }
 }
