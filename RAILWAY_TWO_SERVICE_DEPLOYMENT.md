@@ -58,14 +58,14 @@ This setup deploys two independent Railway services:
 
 4. **Get OAuth Service URL**
    - Deploy the OAuth service
-   - Note the Railway URL (e.g., `https://ts-book-oauth-server-production.up.railway.app`)
+   - Note the Railway URL (e.g., `https://ts-book-oauth-server-typescript.up.railway.app`)
 
 5. **Update OAuth Service Environment**
    Add these variables with the actual OAuth service URL:
    ```
-   AUTH_SERVER_URL=https://ts-book-oauth-server-production.up.railway.app
-   SERVER_BASE_URL=https://ts-book-oauth-server-production.up.railway.app
-   OAUTH_ISSUER_URL=https://ts-book-oauth-server-production.up.railway.app
+   AUTH_SERVER_URL=https://ts-book-oauth-server-typescript.up.railway.app
+   SERVER_BASE_URL=https://ts-book-oauth-server-typescript.up.railway.app
+   OAUTH_ISSUER_URL=https://ts-book-oauth-server-typescript.up.railway.app
    ```
 
 ### Phase 2: Deploy MCP Service
@@ -96,8 +96,8 @@ This setup deploys two independent Railway services:
    HOST=0.0.0.0
    DISABLE_LOGGING_COLORS=true
    ENABLE_OAUTH=true
-   AUTH_SERVER_URL=https://ts-book-oauth-server-production.up.railway.app
-   MCP_SERVER_URL=https://ts-book-mcp-server-production.up.railway.app/mcp
+   AUTH_SERVER_URL=https://ts-book-oauth-server-typescript.up.railway.app
+   MCP_SERVER_URL=https://ts-book-mcp-server-typescript.up.railway.app/mcp
    AUTH0_DOMAIN=dev-hucvrh1e7wf8sga1.us.auth0.com
    AUTH0_CLIENT_ID=8QIo4HyWyIxcaeEcOsIbLY4PGZPhdFjf
    AUTH0_CLIENT_SECRET=yQsEysyHxyasaWKS93D4UBuOEEKfMPJLaIJEqpjuXmJqAoCIPXWH362YvlcDGCZZG
@@ -108,20 +108,20 @@ This setup deploys two independent Railway services:
 
 4. **Get MCP Service URL**
    - Deploy the MCP service
-   - Note the Railway URL (e.g., `https://ts-book-mcp-server-production.up.railway.app`)
+   - Note the Railway URL (e.g., `https://ts-book-mcp-server-typescript.up.railway.app`)
 
 ### Phase 3: Update CORS Configuration
 
 1. **Update OAuth Service CORS**
    Add MCP service URL to OAuth service environment:
    ```
-   ALLOWED_ORIGINS=https://ts-book-oauth-server-production.up.railway.app,https://ts-book-mcp-server-production.up.railway.app
+   ALLOWED_ORIGINS=https://ts-book-oauth-server-typescript.up.railway.app,https://ts-book-mcp-server-typescript.up.railway.app
    ```
 
 2. **Update MCP Service CORS**
    Add OAuth service URL to MCP service environment:
    ```
-   ALLOWED_ORIGINS=https://ts-book-oauth-server-production.up.railway.app,https://ts-book-mcp-server-production.up.railway.app
+   ALLOWED_ORIGINS=https://ts-book-oauth-server-typescript.up.railway.app,https://ts-book-mcp-server-typescript.up.railway.app
    ```
 
 ### Phase 4: Configure Auth0
@@ -133,17 +133,17 @@ This setup deploys two independent Railway services:
 
    **Allowed Callback URLs:**
    ```
-   https://ts-book-oauth-server-production.up.railway.app/oauth/callback
+   https://ts-book-oauth-server-typescript.up.railway.app/oauth/callback
    ```
 
    **Allowed Web Origins:**
    ```
-   https://ts-book-oauth-server-production.up.railway.app,https://ts-book-mcp-server-production.up.railway.app
+   https://ts-book-oauth-server-typescript.up.railway.app,https://ts-book-mcp-server-typescript.up.railway.app
    ```
 
    **Allowed Origins (CORS):**
    ```
-   https://ts-book-oauth-server-production.up.railway.app,https://ts-book-mcp-server-production.up.railway.app
+   https://ts-book-oauth-server-typescript.up.railway.app,https://ts-book-mcp-server-typescript.up.railway.app
    ```
 
 ## 🧪 Testing Your Deployment
@@ -152,21 +152,21 @@ This setup deploys two independent Railway services:
 
 1. **Health Check**
    ```bash
-   curl https://ts-book-oauth-server-production.up.railway.app/health
+   curl https://ts-book-oauth-server-typescript.up.railway.app/health
    ```
 
 2. **OAuth Discovery**
    ```bash
-   curl https://ts-book-oauth-server-production.up.railway.app/.well-known/oauth-authorization-server
+   curl https://ts-book-oauth-server-typescript.up.railway.app/.well-known/oauth-authorization-server
    ```
 
 3. **Expected Response**
    ```json
    {
-     "issuer": "https://ts-book-oauth-server-production.up.railway.app",
-     "authorization_endpoint": "https://ts-book-oauth-server-production.up.railway.app/oauth/authorize",
-     "token_endpoint": "https://ts-book-oauth-server-production.up.railway.app/oauth/token",
-     "introspection_endpoint": "https://ts-book-oauth-server-production.up.railway.app/oauth/introspect"
+     "issuer": "https://ts-book-oauth-server-typescript.up.railway.app",
+     "authorization_endpoint": "https://ts-book-oauth-server-typescript.up.railway.app/oauth/authorize",
+     "token_endpoint": "https://ts-book-oauth-server-typescript.up.railway.app/oauth/token",
+     "introspection_endpoint": "https://ts-book-oauth-server-typescript.up.railway.app/oauth/introspect"
    }
    ```
 
@@ -174,12 +174,12 @@ This setup deploys two independent Railway services:
 
 1. **Health Check**
    ```bash
-   curl https://ts-book-mcp-server-production.up.railway.app/health
+   curl https://ts-book-mcp-server-typescript.up.railway.app/health
    ```
 
 2. **OAuth Protected Resource Metadata**
    ```bash
-   curl https://ts-book-mcp-server-production.up.railway.app/.well-known/oauth-protected-resource
+   curl https://ts-book-mcp-server-typescript.up.railway.app/.well-known/oauth-protected-resource
    ```
 
 3. **Expected Response**
@@ -202,12 +202,12 @@ This setup deploys two independent Railway services:
 
 1. **Get Authorization URL**
    ```bash
-   curl "https://ts-book-oauth-server-production.up.railway.app/oauth/authorize?response_type=code&client_id=8QIo4HyWyIxcaeEcOsIbLY4PGZPhdFjf&scope=mcp:access&redirect_uri=https://ts-book-oauth-server-production.up.railway.app/oauth/callback"
+   curl "https://ts-book-oauth-server-typescript.up.railway.app/oauth/authorize?response_type=code&client_id=8QIo4HyWyIxcaeEcOsIbLY4PGZPhdFjf&scope=mcp:access&redirect_uri=https://ts-book-oauth-server-typescript.up.railway.app/oauth/callback"
    ```
 
 2. **Test MCP Inspector**
    ```bash
-   mcp-inspector https://ts-book-mcp-server-production.up.railway.app/mcp
+   mcp-inspector https://ts-book-mcp-server-typescript.up.railway.app/mcp
    ```
 
 ## 🔧 Troubleshooting
@@ -244,10 +244,10 @@ railway logs --service=ts-book-oauth-server
 railway logs --service=ts-book-mcp-server
 
 # Test OAuth discovery
-curl -v https://ts-book-oauth-server-production.up.railway.app/.well-known/oauth-authorization-server
+curl -v https://ts-book-oauth-server-typescript.up.railway.app/.well-known/oauth-authorization-server
 
 # Test MCP health
-curl -v https://ts-book-mcp-server-production.up.railway.app/health
+curl -v https://ts-book-mcp-server-typescript.up.railway.app/health
 ```
 
 ## 📋 Deployment Checklist

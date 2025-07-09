@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { createLogger } from '../utils/logger';
+import { ClientApprovalStore } from './client-approval-store';
 
 const logger = createLogger('Auth0ClientStore');
 
@@ -11,25 +12,103 @@ const logger = createLogger('Auth0ClientStore');
  */
 export class Auth0ClientStore implements OAuthRegisteredClientsStore {
   private clients: Map<string, OAuthClientInformationFull> = new Map();
+  private clientApprovalStore: ClientApprovalStore;
+  
+  constructor() {
+    this.clientApprovalStore = new ClientApprovalStore();
+  }
 
   /**
    * Retrieve client information by client ID
+   * If client is not found but is approved, register it dynamically
    */
   async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
-    const client = this.clients.get(clientId);
+    let client = this.clients.get(clientId);
     
     if (client) {
-      logger.debug('Retrieved client', { 
+      logger.debug('Retrieved existing client', { 
         clientId: client.client_id,
         clientName: client.client_name 
       });
-    } else {
-      logger.debug('Client not found', { clientId });
+      return client;
     }
     
-    return client;
+    // Check if client is pre-approved (e.g., Claude Desktop fallback client)
+    if (this.clientApprovalStore.isClientApproved(clientId)) {
+      logger.info('Client not found but is approved, registering dynamically', { clientId });
+      
+      // Register the approved client on-the-fly
+      client = await this.registerApprovedClient(clientId);
+      return client;
+    }
+    
+    logger.debug('Client not found and not approved', { clientId });
+    return undefined;
   }
 
+  /**
+   * Register an approved client with default configuration
+   * Used for pre-approved clients like Claude Desktop's fallback client
+   */
+  private async registerApprovedClient(clientId: string): Promise<OAuthClientInformationFull> {
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const clientName = this.getClientNameForId(clientId);
+    const redirectUris = this.getDefaultRedirectUris(clientId);
+    
+    const requiredScopes = ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'];
+    const finalScopeString = requiredScopes.join(' ');
+    
+    const clientInformation: OAuthClientInformationFull = {
+      client_id: clientId,
+      client_secret: randomUUID(), // Generate secret for approved client
+      client_id_issued_at: issuedAt,
+      client_secret_expires_at: 0, // Never expires
+      client_name: clientName,
+      redirect_uris: redirectUris,
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      scope: finalScopeString
+    };
+    
+    // Store the registered client
+    this.clients.set(clientId, clientInformation);
+    
+    logger.info('Successfully registered approved client', {
+      clientId,
+      clientName,
+      redirectUris,
+      scopeCount: requiredScopes.length
+    });
+    
+    return clientInformation;
+  }
+  
+  /**
+   * Get a human-readable name for known client IDs
+   */
+  private getClientNameForId(clientId: string): string {
+    if (clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c') {
+      return 'Claude Desktop';
+    }
+    return `MCP Client ${clientId.substring(0, 8)}`;
+  }
+  
+  /**
+   * Get default redirect URIs for known client IDs
+   */
+  private getDefaultRedirectUris(clientId: string): string[] {
+    if (clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c') {
+      // Claude Desktop uses dynamic ports, so we need to be flexible
+      return [
+        'http://localhost:3000/callback',
+        'http://localhost:8080/callback',
+        'https://claude.ai/oauth/callback'
+      ];
+    }
+    return ['http://localhost:3000/callback'];
+  }
+  
   /**
    * Register a new client with dynamic registration
    * Implements RFC 7591 OAuth 2.0 Dynamic Client Registration Protocol
@@ -216,5 +295,26 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       totalClients: clients.length,
       clientsByAuthMethod
     };
+  }
+  
+  /**
+   * Check if a client is approved
+   */
+  isClientApproved(clientId: string): boolean {
+    return this.clientApprovalStore.isClientApproved(clientId);
+  }
+  
+  /**
+   * Approve a client
+   */
+  approveClient(clientId: string): void {
+    this.clientApprovalStore.approveClient(clientId);
+  }
+  
+  /**
+   * Get client approval statistics
+   */
+  getApprovalStats(): { totalApproved: number; approvedClients: string[] } {
+    return this.clientApprovalStore.getStats();
   }
 }

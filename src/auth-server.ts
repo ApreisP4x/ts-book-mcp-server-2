@@ -130,6 +130,40 @@ class MCPAuthorizationServer {
   }
 
   /**
+   * Sanitize token request to fix MCP Inspector resource=undefined issue
+   */
+  private sanitizeTokenRequest(req: express.Request, _res: express.Response, next: express.NextFunction): void {
+    // Only process POST requests to token endpoint
+    if (req.method !== 'POST') {
+      return next();
+    }
+    
+    // Check if request body has malformed resource parameter
+    if (req.body && typeof req.body === 'object') {
+      const body = req.body as any;
+      
+      // Fix MCP Inspector bug: resource=undefined as literal string
+      if (body.resource === 'undefined' || body.resource === undefined) {
+        logger.info('Sanitizing malformed resource parameter', {
+          originalResource: body.resource,
+          userAgent: req.get('User-Agent')
+        });
+        
+        // Remove the malformed resource parameter
+        delete body.resource;
+      }
+      
+      // Also handle empty string resource
+      if (body.resource === '') {
+        logger.info('Removing empty resource parameter');
+        delete body.resource;
+      }
+    }
+    
+    next();
+  }
+
+  /**
    * Setup OAuth routes and endpoints
    */
   private setupRoutes(): void {
@@ -182,6 +216,9 @@ class MCPAuthorizationServer {
       res.json(metadata);
     });
 
+    // Add middleware to fix MCP Inspector resource=undefined issue
+    this.app.use('/token', this.sanitizeTokenRequest.bind(this));
+    
     // Add MCP OAuth router with our Auth0 provider
     this.app.use(mcpAuthRouter({
       provider: this.provider,
@@ -271,6 +308,7 @@ class MCPAuthorizationServer {
       try {
         const clients = await this.clientStore.listClients();
         const stats = this.clientStore.getStats();
+        const approvalStats = this.clientStore.getApprovalStats();
         
         res.json({
           clients: clients.map(client => ({
@@ -279,9 +317,11 @@ class MCPAuthorizationServer {
             grant_types: client.grant_types,
             scope: client.scope,
             redirect_uris: client.redirect_uris,
-            client_id_issued_at: client.client_id_issued_at
+            client_id_issued_at: client.client_id_issued_at,
+            is_approved: this.clientStore.isClientApproved(client.client_id)
           })),
-          stats
+          stats,
+          approvalStats
         });
       } catch (error) {
         logger.error('Admin clients error:', error);
@@ -321,6 +361,14 @@ class MCPAuthorizationServer {
           logger.info(`🔑 Registration: ${this.baseUrl}/register`);
           logger.info(`💚 Health Check: ${this.baseUrl}/health`);
           logger.info(`🛠️ Admin Panel: ${this.baseUrl}/admin/clients`);
+          
+          // Log client approval information
+          const approvalStats = this.clientStore.getApprovalStats();
+          logger.info(`✅ Pre-approved clients: ${approvalStats.totalApproved}`);
+          approvalStats.approvedClients.forEach((clientId, index) => {
+            const isClaudeDesktop = clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c';
+            logger.info(`   ${index + 1}. ${clientId}${isClaudeDesktop ? ' (Claude Desktop)' : ''}`);
+          });
           
           resolve();
         });
