@@ -1,5 +1,4 @@
-# Default Railway configuration for MCP Resource Server
-# This will be the main service when deployed
+# Simple Railway Configuration
 
 [build]
 builder = "nixpacks"
