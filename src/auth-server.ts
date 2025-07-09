@@ -187,6 +187,66 @@ class MCPAuthorizationServer {
   }
 
   /**
+   * Debug MCP SDK request processing
+   */
+  private debugMcpSdkRequest(req: express.Request, _res: express.Response, next: express.NextFunction): void {
+    logger.info('🔍 MCP SDK Token Request Debug', {
+      method: req.method,
+      originalUrl: req.originalUrl,
+      url: req.url,
+      path: req.path,
+      headers: {
+        'content-type': req.get('Content-Type'),
+        'authorization': req.get('Authorization') ? 'Bearer ***' : undefined,
+        'user-agent': req.get('User-Agent'),
+        'accept': req.get('Accept')
+      },
+      body: req.body ? {
+        grant_type: req.body.grant_type,
+        client_id: req.body.client_id,
+        code: req.body.code ? req.body.code.substring(0, 8) + '...' : undefined,
+        code_verifier: req.body.code_verifier ? req.body.code_verifier.substring(0, 8) + '...' : undefined,
+        redirect_uri: req.body.redirect_uri,
+        resource: req.body.resource,
+        client_secret: req.body.client_secret ? '***' : undefined
+      } : undefined,
+      query: req.query,
+      params: req.params,
+      timestamp: new Date().toISOString()
+    });
+    
+    logger.info('🏗️ About to enter MCP SDK router', {
+      clientStoreType: this.clientStore.constructor.name,
+      providerType: this.provider.constructor.name,
+      hasClientStore: !!this.provider.clientsStore,
+      baseUrl: this.baseUrl
+    });
+    
+    next();
+  }
+
+  /**
+   * Debug MCP SDK response processing
+   */
+  private debugMcpSdkResponse(req: express.Request, res: express.Response, next: express.NextFunction): void {
+    logger.info('🔍 MCP SDK Response Debug', {
+      method: req.method,
+      url: req.url,
+      statusCode: res.statusCode,
+      statusMessage: res.statusMessage,
+      headersSent: res.headersSent,
+      timestamp: new Date().toISOString()
+    });
+    
+    // Only log if this is a token request that wasn't handled
+    if (req.method === 'POST' && req.url === '/') {
+      logger.error('🚨 Token request reached response debug - this suggests MCP SDK did not handle it');
+    }
+    
+    next();
+  }
+
+  /**
    * Setup OAuth routes and endpoints
    */
   private setupRoutes(): void {
@@ -242,6 +302,9 @@ class MCPAuthorizationServer {
     // Add middleware to fix MCP Inspector resource=undefined issue
     this.app.use('/token', this.sanitizeTokenRequest.bind(this));
     
+    // Add debug logging before MCP SDK router
+    this.app.use('/token', this.debugMcpSdkRequest.bind(this));
+    
     // Add MCP OAuth router with our Auth0 provider
     this.app.use(mcpAuthRouter({
       provider: this.provider,
@@ -250,6 +313,9 @@ class MCPAuthorizationServer {
       resourceName: 'MCP Authorization Server',
       serviceDocumentationUrl: new URL('/', this.baseUrl)
     }));
+    
+    // Add middleware to catch MCP SDK responses/errors
+    this.app.use('/token', this.debugMcpSdkResponse.bind(this));
 
     // Token introspection endpoint for resource servers
     this.app.post('/introspect', async (req, res): Promise<void> => {
