@@ -1,3 +1,6 @@
+# Default Railway configuration for MCP Resource Server
+# This will be the main service when deployed
+
 [build]
 builder = "nixpacks"
 
@@ -5,11 +8,5 @@ builder = "nixpacks"
 startCommand = "npm run start:mcp-server"
 healthcheckPath = "/health"
 healthcheckTimeout = 300
-
-[[services]]
-name = "mcp-resource-server"
-source = "."
-
-[[services]]
-name = "oauth-auth-server"  
-source = "."
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

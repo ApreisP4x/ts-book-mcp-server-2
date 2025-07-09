@@ -1,4 +1,6 @@
 # Railway configuration for OAuth Authorization Server
+# Use this when creating the OAuth service in Railway
+
 [build]
 builder = "nixpacks"
 
@@ -13,3 +15,4 @@ restartPolicyMaxRetries = 3
 NODE_ENV = "production"
 AUTH_SERVER_HOST = "0.0.0.0"
 OAUTH_DEV_MODE = "false"
+SERVER_TYPE = "oauth"

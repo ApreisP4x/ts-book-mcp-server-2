@@ -1,4 +1,6 @@
 # Railway configuration for MCP Resource Server
+# Use this when creating the MCP service in Railway
+
 [build]
 builder = "nixpacks"
 
@@ -14,3 +16,4 @@ NODE_ENV = "production"
 HOST = "0.0.0.0"
 ENABLE_OAUTH = "true"
 OAUTH_DEV_MODE = "false"
+SERVER_TYPE = "mcp"

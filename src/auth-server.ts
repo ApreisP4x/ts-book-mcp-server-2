@@ -29,7 +29,13 @@ class MCPAuthorizationServer {
   constructor(port = 3001, host = '0.0.0.0') {
     this.port = port;
     this.host = host;
-    this.baseUrl = `http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`;
+    
+    // Use AUTH_SERVER_URL if provided (for Railway), otherwise construct from host:port
+    if (process.env['AUTH_SERVER_URL']) {
+      this.baseUrl = process.env['AUTH_SERVER_URL'];
+    } else {
+      this.baseUrl = `http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`;
+    }
     
     // Initialize Express app
     this.app = express();
@@ -361,8 +367,9 @@ class MCPAuthorizationServer {
  */
 async function main(): Promise<void> {
   try {
-    const port = parseInt(process.env['AUTH_SERVER_PORT'] || '3001');
-    const host = process.env['AUTH_SERVER_HOST'] || '0.0.0.0';
+    // Use PORT for Railway deployment, fallback to AUTH_SERVER_PORT for local development
+    const port = parseInt(process.env['PORT'] || process.env['AUTH_SERVER_PORT'] || '3001');
+    const host = process.env['HOST'] || process.env['AUTH_SERVER_HOST'] || '0.0.0.0';
 
     logger.info('Starting MCP OAuth Authorization Server...');
     logger.info(`Configuration: ${host}:${port}`);

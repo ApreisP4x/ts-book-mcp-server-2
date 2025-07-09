@@ -11,6 +11,8 @@
     "start:oauth": "node dist/oauth-http-server.js",
     "start:auth-server": "node dist/auth-server.js",
     "start:mcp-server": "node dist/mcp-resource-server.js",
+    "start:both": "node start-both-servers.js",
+    "start:railway": "npm run build && node start-both-servers.js",
     "dev": "ts-node src/server.ts",
     "dev:http": "ts-node src/http-server.ts",
     "dev:production": "ts-node src/production-server.ts",
