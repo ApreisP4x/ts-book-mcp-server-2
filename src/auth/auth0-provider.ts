@@ -42,6 +42,9 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
   private baseUrl: string;
   
   public clientsStore: OAuthRegisteredClientsStore;
+  
+  // Skip local PKCE validation in MCP SDK - we handle it ourselves
+  public skipLocalPkceValidation = true;
 
   constructor(
     auth0Config: Auth0Config,
