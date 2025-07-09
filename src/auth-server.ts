@@ -138,9 +138,27 @@ class MCPAuthorizationServer {
       return next();
     }
     
+    logger.info('Processing token request', {
+      method: req.method,
+      url: req.url,
+      contentType: req.get('Content-Type'),
+      userAgent: req.get('User-Agent'),
+      bodyKeys: req.body ? Object.keys(req.body) : [],
+      hasBody: !!req.body
+    });
+    
     // Check if request body has malformed resource parameter
     if (req.body && typeof req.body === 'object') {
       const body = req.body as any;
+      
+      logger.info('Token request body analysis', {
+        resource: body.resource,
+        resourceType: typeof body.resource,
+        grant_type: body.grant_type,
+        client_id: body.client_id,
+        code: body.code ? body.code.substring(0, 8) + '...' : undefined,
+        code_verifier: body.code_verifier ? body.code_verifier.substring(0, 8) + '...' : undefined
+      });
       
       // Fix MCP Inspector bug: resource=undefined as literal string
       if (body.resource === 'undefined' || body.resource === undefined) {
@@ -158,6 +176,11 @@ class MCPAuthorizationServer {
         logger.info('Removing empty resource parameter');
         delete body.resource;
       }
+      
+      logger.info('Token request body after sanitization', {
+        resource: body.resource,
+        bodyKeys: Object.keys(body)
+      });
     }
     
     next();
