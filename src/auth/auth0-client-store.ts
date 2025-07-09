@@ -99,11 +99,9 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
    */
   private getDefaultRedirectUris(clientId: string): string[] {
     if (clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c') {
-      // Claude Desktop uses dynamic ports, so we need to be flexible
+      // Claude Desktop uses this specific callback URI
       return [
-        'http://localhost:3000/callback',
-        'http://localhost:8080/callback',
-        'https://claude.ai/oauth/callback'
+        'https://claude.ai/api/mcp/auth_callback'
       ];
     }
     return ['http://localhost:3000/callback'];
