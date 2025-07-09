@@ -49,5 +49,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:3000/health || exit 1
 
-# Start the server with HTTP transport
-CMD ["npm", "run", "start:http"]
+# Start the server with OAuth-enabled MCP transport
+CMD ["npm", "run", "start:mcp-server"]
