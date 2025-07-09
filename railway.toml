@@ -1,0 +1,15 @@
+[build]
+builder = "nixpacks"
+
+[deploy]
+startCommand = "npm run start:mcp-server"
+healthcheckPath = "/health"
+healthcheckTimeout = 300
+
+[[services]]
+name = "mcp-resource-server"
+source = "."
+
+[[services]]
+name = "oauth-auth-server"  
+source = "."

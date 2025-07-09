@@ -2,16 +2,24 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { BookKnowledgeConfig, ToolResponse } from '../types';
+import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { createLogger } from '../utils/logger';
 import { handleThinkAs as handleThinkAsComprehensive, getThinkAsToolDescription } from './think-as';
 
 const logger = createLogger('SimpleTools');
 
+interface OAuthToolOptions {
+  supportsOAuth?: boolean;
+  getOAuthContext?: (transport: any) => AuthInfo | undefined;
+}
+
 /**
  * Register all tools with the MCP server
  */
-export function registerAllTools(server: Server, config: BookKnowledgeConfig): void {
-  logger.info('Registering all tools with MCP server');
+export function registerAllTools(server: Server, config: BookKnowledgeConfig, oauthOptions?: OAuthToolOptions): void {
+  logger.info('Registering all tools with MCP server', { 
+    oauthEnabled: oauthOptions?.supportsOAuth || false 
+  });
 
   // Register list tools handler
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -100,18 +108,25 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig): v
   });
 
   // Register call tool handler
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args } = request.params;
-    logger.debug(`Tool called: ${name}`);
+    
+    // Get OAuth context if available
+    const oauthContext = oauthOptions?.getOAuthContext?.(extra);
+    
+    logger.debug(`Tool called: ${name}`, { 
+      hasOAuth: !!oauthContext,
+      user: oauthContext?.extra?.['sub'] || oauthContext?.clientId || 'anonymous'
+    });
 
     try {
       switch (name) {
         case 'get_book_info':
-          return await handleGetBookInfo(config);
+          return await handleGetBookInfo(config, oauthContext);
         case 'list_workflows':
-          return await handleListWorkflows(config);
+          return await handleListWorkflows(config, oauthContext);
         case 'sequential_thinking':
-          return await handleSequentialThinking(args);
+          return await handleSequentialThinking(args, oauthContext);
         case 'think_as':
           return await handleThinkAsComprehensive(args);
         default:
@@ -120,7 +135,7 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig): v
             w.name.toLowerCase().replace(/\s+/g, '_') === name
           );
           if (workflow) {
-            return await handleWorkflowExecution(config, workflow);
+            return await handleWorkflowExecution(config, workflow, oauthContext);
           }
           throw new Error(`Unknown tool: ${name}`);
       }
@@ -141,7 +156,7 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig): v
 }
 
 // Tool handlers
-async function handleGetBookInfo(config: BookKnowledgeConfig) {
+async function handleGetBookInfo(config: BookKnowledgeConfig, oauthContext?: AuthInfo) {
   const response: ToolResponse = {
     success: true,
     data: {
@@ -154,9 +169,18 @@ async function handleGetBookInfo(config: BookKnowledgeConfig) {
       enabled_tools: Object.entries(config.tools || {})
         .filter(([_, toolConfig]) => toolConfig.enabled)
         .map(([toolName, _]) => toolName),
-      workflow_count: config.workflows.length
+      workflow_count: config.workflows.length,
+      // Include user context if OAuth is enabled
+      ...(oauthContext && {
+        user_context: {
+          authenticated: true,
+          user_id: oauthContext.extra?.['sub'] || oauthContext.clientId,
+          clientId: oauthContext.clientId,
+          scopes: oauthContext.scopes,
+        }
+      })
     },
-    message: `Book information for: ${config.book.title}`
+    message: `Book information for: ${config.book.title}${oauthContext ? ` (accessed by ${oauthContext.extra?.['email'] || oauthContext.extra?.['sub'] || oauthContext.clientId})` : ''}`
   };
 
   return {
@@ -167,7 +191,7 @@ async function handleGetBookInfo(config: BookKnowledgeConfig) {
   };
 }
 
-async function handleListWorkflows(config: BookKnowledgeConfig) {
+async function handleListWorkflows(config: BookKnowledgeConfig, oauthContext?: AuthInfo) {
   const workflows = config.workflows.map(workflow => ({
     name: workflow.name,
     description: workflow.description,
@@ -177,8 +201,19 @@ async function handleListWorkflows(config: BookKnowledgeConfig) {
 
   const response: ToolResponse = {
     success: true,
-    data: { workflows, count: workflows.length },
-    message: `Found ${workflows.length} workflows`
+    data: { 
+      workflows, 
+      count: workflows.length,
+      ...(oauthContext && {
+        user_context: {
+          authenticated: true,
+          user_id: oauthContext.extra?.['sub'] || oauthContext.clientId,
+          clientId: oauthContext.clientId,
+          scopes: oauthContext.scopes,
+        }
+      })
+    },
+    message: `Found ${workflows.length} workflows${oauthContext ? ` for user ${oauthContext.extra?.['email'] || oauthContext.extra?.['sub'] || oauthContext.clientId}` : ''}`
   };
 
   return {
@@ -190,7 +225,7 @@ async function handleListWorkflows(config: BookKnowledgeConfig) {
 }
 
 
-async function handleSequentialThinking(args: any) {
+async function handleSequentialThinking(args: any, _oauthContext?: AuthInfo) {
   const schema = z.object({
     thought: z.string(),
     thought_number: z.number().min(1),
@@ -229,12 +264,13 @@ async function handleSequentialThinking(args: any) {
 }
 
 
-async function handleWorkflowExecution(config: BookKnowledgeConfig, workflow: any) {
+async function handleWorkflowExecution(config: BookKnowledgeConfig, workflow: any, oauthContext?: AuthInfo) {
   // Build context
   const context = [
     `BOOK: ${config.book.title} by ${config.book.author}`,
     `DOMAIN: ${config.book.domain}`,
-    config.custom_instructions ? `\nSPECIFIC INSTRUCTIONS:\n${config.custom_instructions}` : ''
+    config.custom_instructions ? `\nSPECIFIC INSTRUCTIONS:\n${config.custom_instructions}` : '',
+    oauthContext ? `\nUSER CONTEXT: Authenticated user ${oauthContext.extra?.['email'] || oauthContext.extra?.['sub'] || oauthContext.clientId}` : ''
   ].join('\n');
 
   // Build final prompt
@@ -253,9 +289,17 @@ Strictly apply the book's methodology using the information provided.`;
       workflow_name: workflow.name,
       workflow_description: workflow.description,
       context,
-      final_prompt: finalPrompt
+      final_prompt: finalPrompt,
+      ...(oauthContext && {
+        user_context: {
+          authenticated: true,
+          user_id: oauthContext.extra?.['sub'] || oauthContext.clientId,
+          clientId: oauthContext.clientId,
+          scopes: oauthContext.scopes,
+        }
+      })
     },
-    message: `Workflow '${workflow.name}' executed successfully`
+    message: `Workflow '${workflow.name}' executed successfully${oauthContext ? ` by user ${oauthContext.extra?.['email'] || oauthContext.extra?.['sub'] || oauthContext.clientId}` : ''}`
   };
 
   return {

@@ -125,3 +125,5 @@ export interface ServerConfig {
   version: string;
   logging: LoggingConfig;
 }
+
+// All types are defined above

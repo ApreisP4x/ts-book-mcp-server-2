@@ -1,0 +1,388 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import compression from 'compression';
+import morgan from 'morgan';
+import dotenv from 'dotenv';
+import { mcpAuthRouter, createOAuthMetadata } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { createLogger } from './utils/logger';
+import { Auth0OAuthServerProvider, Auth0Config } from './auth/auth0-provider';
+import { Auth0ClientStore } from './auth/auth0-client-store';
+
+// Load environment variables
+dotenv.config();
+
+const logger = createLogger('AuthServer');
+
+/**
+ * Standalone OAuth Authorization Server for MCP
+ * Implements 2025 MCP OAuth specification with Auth0 integration
+ */
+class MCPAuthorizationServer {
+  private app: express.Application;
+  private port: number;
+  private host: string;
+  private provider: Auth0OAuthServerProvider;
+  private clientStore: Auth0ClientStore;
+  private baseUrl: string;
+
+  constructor(port = 3001, host = '0.0.0.0') {
+    this.port = port;
+    this.host = host;
+    this.baseUrl = `http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`;
+    
+    // Initialize Express app
+    this.app = express();
+    
+    // Initialize stores and providers
+    this.clientStore = new Auth0ClientStore();
+    
+    const auth0Config = this.createAuth0Config();
+    this.provider = new Auth0OAuthServerProvider(
+      auth0Config,
+      this.clientStore,
+      this.baseUrl
+    );
+    
+    this.setupMiddleware();
+    this.setupRoutes();
+  }
+
+  /**
+   * Create Auth0 configuration from environment variables
+   */
+  private createAuth0Config(): Auth0Config {
+    const domain = process.env['AUTH0_DOMAIN'];
+    const clientId = process.env['AUTH0_CLIENT_ID'];
+    const clientSecret = process.env['AUTH0_CLIENT_SECRET'];
+    const audience = process.env['AUTH0_AUDIENCE'];
+
+    if (!domain || !clientId || !audience) {
+      throw new Error(
+        'Missing required Auth0 configuration. Please set AUTH0_DOMAIN, AUTH0_CLIENT_ID, and AUTH0_AUDIENCE'
+      );
+    }
+
+    return {
+      domain,
+      clientId,
+      clientSecret: clientSecret || '',
+      audience,
+      issuer: `https://${domain}/`,
+      jwksUri: `https://${domain}/.well-known/jwks.json`
+    };
+  }
+
+  /**
+   * Setup Express middleware
+   */
+  private setupMiddleware(): void {
+    // Security middleware
+    this.app.use(helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          imgSrc: ["'self'", "data:", "https:"],
+          connectSrc: ["'self'", "https:"],
+          fontSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          mediaSrc: ["'self'"],
+          frameSrc: ["'none'"],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+    }));
+
+    // CORS configuration for OAuth endpoints
+    this.app.use(cors({
+      origin: true, // Allow all origins for OAuth (required for dynamic clients)
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'mcp-protocol-version']
+    }));
+
+    // Compression
+    this.app.use(compression());
+
+    // Request logging
+    this.app.use(morgan('combined', {
+      stream: {
+        write: (message) => logger.info(message.trim())
+      }
+    }));
+
+    // Parse JSON and URL-encoded bodies
+    this.app.use(express.json({ limit: '10mb' }));
+    this.app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+    // Trust proxy for production deployment
+    if (process.env['NODE_ENV'] === 'production') {
+      this.app.set('trust proxy', 1);
+    }
+  }
+
+  /**
+   * Setup OAuth routes and endpoints
+   */
+  private setupRoutes(): void {
+    // Health check endpoint
+    this.app.get('/health', (_req, res) => {
+      res.json({
+        status: 'healthy',
+        service: 'MCP OAuth Authorization Server',
+        timestamp: new Date().toISOString(),
+        version: '1.0.0',
+        auth0: {
+          domain: process.env['AUTH0_DOMAIN'],
+          configured: true
+        }
+      });
+    });
+
+    // Root endpoint with server information
+    this.app.get('/', (_req, res) => {
+      res.json({
+        service: 'MCP OAuth Authorization Server',
+        version: '1.0.0',
+        specification: 'MCP OAuth 2.1 (2025)',
+        features: [
+          'Dynamic Client Registration (RFC 7591)',
+          'PKCE Support (RFC 7636)',
+          'Resource Indicators (RFC 8707)',
+          'Authorization Server Metadata (RFC 8414)',
+          'Auth0 Integration'
+        ],
+        endpoints: {
+          metadata: '/.well-known/oauth-authorization-server',
+          authorize: '/oauth/authorize',
+          token: '/oauth/token',
+          register: '/oauth/register',
+          revoke: '/oauth/revoke',
+          introspect: '/introspect',
+          callback: '/oauth/callback'
+        },
+        auth0: {
+          domain: process.env['AUTH0_DOMAIN'],
+          issuer: `https://${process.env['AUTH0_DOMAIN']}/`
+        }
+      });
+    });
+
+    // Override the default metadata endpoint to include introspection BEFORE mcpAuthRouter
+    this.app.get('/.well-known/oauth-authorization-server', (_req, res) => {
+      const metadata = this.getOAuthMetadata();
+      res.json(metadata);
+    });
+
+    // Add MCP OAuth router with our Auth0 provider
+    this.app.use(mcpAuthRouter({
+      provider: this.provider,
+      issuerUrl: new URL(this.baseUrl),
+      scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'],
+      resourceName: 'MCP Authorization Server',
+      serviceDocumentationUrl: new URL('/', this.baseUrl)
+    }));
+
+    // Token introspection endpoint for resource servers
+    this.app.post('/introspect', async (req, res): Promise<void> => {
+      try {
+        const { token } = req.body;
+        
+        if (!token) {
+          res.status(400).json({
+            error: 'invalid_request',
+            error_description: 'Token parameter is required'
+          });
+          return;
+        }
+
+        // Verify the token using our provider
+        const authInfo = await this.provider.verifyAccessToken(token);
+        
+        // Return introspection response (RFC 7662)
+        res.json({
+          active: true,
+          client_id: authInfo.clientId,
+          scope: authInfo.scopes.join(' '),
+          exp: authInfo.expiresAt,
+          aud: authInfo.resource?.toString(),
+          sub: authInfo.extra?.['sub'],
+          token_type: 'Bearer'
+        });
+
+      } catch (error) {
+        logger.error('Token introspection error:', error);
+        
+        // Return inactive token response
+        res.json({
+          active: false
+        });
+      }
+    });
+
+    // Auth0 callback handler
+    this.app.get('/oauth/callback', async (req, res): Promise<void> => {
+      try {
+        const { code, state, error, error_description } = req.query;
+
+        if (error) {
+          logger.error('Auth0 callback error:', { error, error_description });
+          res.status(400).json({
+            error: error as string,
+            error_description: error_description as string
+          });
+          return;
+        }
+
+        if (!code || !state) {
+          res.status(400).json({
+            error: 'invalid_request',
+            error_description: 'Missing code or state parameter'
+          });
+          return;
+        }
+
+        // Handle the Auth0 callback
+        await this.provider.handleAuth0Callback(
+          code as string,
+          state as string,
+          res
+        );
+
+      } catch (error) {
+        logger.error('Callback handler error:', error);
+        res.status(500).json({
+          error: 'server_error',
+          error_description: 'Internal server error'
+        });
+      }
+    });
+
+    // Client management endpoints (for admin/debugging)
+    this.app.get('/admin/clients', async (_req, res): Promise<void> => {
+      try {
+        const clients = await this.clientStore.listClients();
+        const stats = this.clientStore.getStats();
+        
+        res.json({
+          clients: clients.map(client => ({
+            client_id: client.client_id,
+            client_name: client.client_name,
+            grant_types: client.grant_types,
+            scope: client.scope,
+            redirect_uris: client.redirect_uris,
+            client_id_issued_at: client.client_id_issued_at
+          })),
+          stats
+        });
+      } catch (error) {
+        logger.error('Admin clients error:', error);
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    });
+
+    // Error handling middleware
+    this.app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      logger.error('Express error:', err);
+      res.status(500).json({
+        error: 'server_error',
+        error_description: process.env['NODE_ENV'] === 'development' ? err.message : 'Internal server error'
+      });
+    });
+
+    // 404 handler
+    this.app.use((_req, res) => {
+      res.status(404).json({
+        error: 'not_found',
+        error_description: 'Endpoint not found'
+      });
+    });
+  }
+
+  /**
+   * Start the OAuth authorization server
+   */
+  async start(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      try {
+        const server = this.app.listen(this.port, this.host, () => {
+          logger.info('🚀 MCP OAuth Authorization Server started successfully!');
+          logger.info(`🌐 Server URL: ${this.baseUrl}`);
+          logger.info(`🔐 Auth0 Domain: ${process.env['AUTH0_DOMAIN']}`);
+          logger.info(`📋 Metadata: ${this.baseUrl}/.well-known/oauth-authorization-server`);
+          logger.info(`🔑 Registration: ${this.baseUrl}/register`);
+          logger.info(`💚 Health Check: ${this.baseUrl}/health`);
+          logger.info(`🛠️ Admin Panel: ${this.baseUrl}/admin/clients`);
+          
+          resolve();
+        });
+
+        // Graceful shutdown handling
+        const gracefulShutdown = (signal: string) => {
+          logger.info(`${signal} received, shutting down gracefully...`);
+          server.close(() => {
+            logger.info('OAuth Authorization Server closed');
+            process.exit(0);
+          });
+        };
+
+        process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+        process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+      } catch (error) {
+        logger.error('Failed to start OAuth Authorization Server:', error);
+        reject(error);
+      }
+    });
+  }
+
+  /**
+   * Get the OAuth metadata for this server
+   */
+  getOAuthMetadata() {
+    const metadata = createOAuthMetadata({
+      provider: this.provider,
+      issuerUrl: new URL(this.baseUrl),
+      scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools']
+    });
+    
+    // Add our custom introspection endpoint
+    (metadata as any).introspection_endpoint = `${this.baseUrl}/introspect`;
+    (metadata as any).debug_enhanced = true;
+    
+    return metadata;
+  }
+}
+
+/**
+ * Main entry point for standalone OAuth server
+ */
+async function main(): Promise<void> {
+  try {
+    const port = parseInt(process.env['AUTH_SERVER_PORT'] || '3001');
+    const host = process.env['AUTH_SERVER_HOST'] || '0.0.0.0';
+
+    logger.info('Starting MCP OAuth Authorization Server...');
+    logger.info(`Configuration: ${host}:${port}`);
+
+    const authServer = new MCPAuthorizationServer(port, host);
+    await authServer.start();
+
+  } catch (error) {
+    logger.error('Failed to start OAuth Authorization Server:', error);
+    process.exit(1);
+  }
+}
+
+// Export for programmatic use
+export { MCPAuthorizationServer };
+
+// Run if this is the main module
+if (require.main === module) {
+  main().catch((error) => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

@@ -1,0 +1,575 @@
+import express from 'express';
+import { randomUUID } from 'crypto';
+import helmet from 'helmet';
+import compression from 'compression';
+import morgan from 'morgan';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { 
+  mcpAuthMetadataRouter, 
+  getOAuthProtectedResourceMetadataUrl 
+} from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
+import { OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/provider.js';
+import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
+import { OAuthMetadata } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { BookKnowledgeConfig, ServerConfig } from './types/index';
+import path from 'path';
+import { YamlUtils } from './utils/yaml';
+import { createLogger } from './utils/logger';
+import { registerAllTools } from './tools/simple-tools';
+
+// Load environment variables
+dotenv.config();
+
+const logger = createLogger('MCPResourceServer');
+
+/**
+ * MCP Resource Server with OAuth 2.1 protection
+ * Implements 2025 MCP specification for protected resources
+ */
+class MCPResourceServer {
+  private server: Server;
+  private config: BookKnowledgeConfig;
+  private serverConfig: ServerConfig;
+  private app: express.Application;
+  private transport: StreamableHTTPServerTransport;
+  private transports: Map<string, StreamableHTTPServerTransport> = new Map();
+  private authMiddleware?: express.RequestHandler;
+  private configPath: string;
+
+  constructor(configPath: string, serverConfig?: Partial<ServerConfig>) {
+    this.configPath = configPath;
+    this.serverConfig = {
+      host: '0.0.0.0',
+      port: 3000,
+      name: 'Book MCP Resource Server',
+      version: '1.0.0',
+      logging: {
+        level: process.env['NODE_ENV'] === 'development' ? 'debug' : 'info',
+        colored: true,
+        format: '%(asctime)s [%(levelname)s] %(name)s: %(message)s'
+      },
+      ...serverConfig
+    };
+
+    logger.info(`Initializing MCP Resource Server with config: ${configPath}`);
+
+    // Initialize Express app
+    this.app = express();
+    this.config = {} as BookKnowledgeConfig;
+    
+    // Initialize MCP server
+    this.server = new Server(
+      {
+        name: this.serverConfig.name,
+        version: this.serverConfig.version
+      },
+      {
+        capabilities: {
+          tools: {}
+        }
+      }
+    );
+
+    // Initialize base StreamableHTTP transport (for session management)
+    this.transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (sessionId: string) => {
+        logger.debug(`Session initialized: ${sessionId}`);
+        this.transports.set(sessionId, this.transport);
+      }
+    });
+  }
+
+  /**
+   * Setup Express middleware
+   */
+  private setupMiddleware(): void {
+    // Security middleware
+    this.app.use(helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          imgSrc: ["'self'", "data:", "https:"],
+          connectSrc: ["'self'"],
+          fontSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          mediaSrc: ["'self'"],
+          frameSrc: ["'none'"],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+    }));
+
+    // CORS configuration
+    this.app.use(cors({
+      origin: true,
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'MCP-Session-ID', 'Last-Event-ID', 'mcp-protocol-version']
+    }));
+
+    // Compression
+    this.app.use(compression());
+
+    // Request logging
+    this.app.use(morgan('combined', {
+      stream: {
+        write: (message) => logger.info(message.trim())
+      }
+    }));
+
+    // Parse JSON bodies
+    this.app.use(express.json({ limit: '10mb' }));
+    this.app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+    // Trust proxy for production deployment
+    if (process.env['NODE_ENV'] === 'production') {
+      this.app.set('trust proxy', 1);
+    }
+  }
+
+  /**
+   * Setup OAuth authentication middleware
+   */
+  private async setupOAuth(): Promise<void> {
+    const authServerUrl = process.env['AUTH_SERVER_URL'] || 'http://localhost:3001';
+    const mcpServerUrl = process.env['MCP_SERVER_URL'] || `http://localhost:${this.serverConfig.port}/mcp`;
+    
+    try {
+      // Fetch OAuth metadata from authorization server
+      logger.info('Fetching OAuth metadata from authorization server...');
+      const metadataResponse = await fetch(`${authServerUrl}/.well-known/oauth-authorization-server`);
+      
+      if (!metadataResponse.ok) {
+        throw new Error(`Failed to fetch OAuth metadata: ${metadataResponse.statusText}`);
+      }
+      
+      const oauthMetadata = await metadataResponse.json() as OAuthMetadata;
+      
+      logger.info('OAuth metadata retrieved', {
+        issuer: oauthMetadata.issuer,
+        authorizationEndpoint: oauthMetadata.authorization_endpoint,
+        tokenEndpoint: oauthMetadata.token_endpoint,
+        introspectionEndpoint: (oauthMetadata as any).introspection_endpoint
+      });
+
+      // Add OAuth metadata routes to advertise our protected resource
+      this.app.use(mcpAuthMetadataRouter({
+        oauthMetadata,
+        resourceServerUrl: new URL(mcpServerUrl),
+        scopesSupported: ['mcp:access', 'mcp:tools'],
+        resourceName: 'TypeScript Book MCP Server',
+        serviceDocumentationUrl: new URL('/', `http://localhost:${this.serverConfig.port}`)
+      }));
+
+      // Create token verifier for introspection
+      const tokenVerifier: OAuthTokenVerifier = {
+        async verifyAccessToken(token: string): Promise<AuthInfo> {
+          const introspectionEndpoint = (oauthMetadata as any).introspection_endpoint;
+          
+          if (!introspectionEndpoint) {
+            throw new Error('No introspection endpoint available');
+          }
+
+          try {
+            const response = await fetch(introspectionEndpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+              body: new URLSearchParams({ token }).toString()
+            });
+
+            if (!response.ok) {
+              throw new Error(`Introspection failed: ${response.statusText}`);
+            }
+
+            const data = await response.json() as any;
+            
+            if (!data.active) {
+              throw new Error('Token is not active');
+            }
+
+            // Convert introspection response to AuthInfo
+            const authInfo: AuthInfo = {
+              token,
+              clientId: data.client_id,
+              scopes: data.scope ? data.scope.split(' ') : [],
+              expiresAt: data.exp,
+              extra: {
+                sub: data.sub,
+                token_type: data.token_type
+              }
+            };
+            
+            // Add resource if present
+            if (data.aud) {
+              (authInfo as any).resource = new URL(data.aud);
+            }
+            
+            return authInfo;
+
+          } catch (error) {
+            logger.error('Token introspection error:', error);
+            throw new Error('Invalid or expired token');
+          }
+        }
+      };
+
+      // Create bearer auth middleware
+      this.authMiddleware = requireBearerAuth({
+        verifier: tokenVerifier,
+        requiredScopes: [], // We'll check scopes per endpoint if needed
+        resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(new URL(mcpServerUrl))
+      });
+
+      logger.info('OAuth authentication middleware configured successfully');
+
+    } catch (error) {
+      logger.error('Failed to setup OAuth:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Setup MCP routes with OAuth protection
+   */
+  private setupRoutes(): void {
+    // Public health check endpoint (no auth required)
+    this.app.get('/health', (_req, res) => {
+      res.json({
+        status: 'healthy',
+        service: this.serverConfig.name,
+        version: this.serverConfig.version,
+        timestamp: new Date().toISOString(),
+        oauth: {
+          enabled: !!this.authMiddleware,
+          discoveryEndpoint: '/.well-known/oauth-protected-resource'
+        },
+        book: this.config.book ? {
+          title: this.config.book.title,
+          author: this.config.book.author,
+          domain: this.config.book.domain
+        } : null
+      });
+    });
+
+    // Public info endpoint (no auth required)
+    this.app.get('/info', (_req, res) => {
+      res.json(this.getServerInfo());
+    });
+
+    // Public root endpoint
+    this.app.get('/', (_req, res) => {
+      res.json({
+        message: 'TypeScript Book MCP Resource Server',
+        version: this.serverConfig.version,
+        specification: 'MCP OAuth 2.1 (2025)',
+        oauth: {
+          enabled: !!this.authMiddleware,
+          protectedResourceMetadata: '/.well-known/oauth-protected-resource'
+        },
+        endpoints: {
+          health: '/health',
+          info: '/info',
+          mcp: '/mcp',
+          user: '/user'
+        },
+        book: this.config.book ? this.config.book.title : 'Not loaded'
+      });
+    });
+
+    // Apply authentication middleware conditionally
+    const applyAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (this.authMiddleware) {
+        this.authMiddleware(req, res, next);
+      } else {
+        next();
+      }
+    };
+
+    // Protected MCP endpoints
+    this.app.post('/mcp', applyAuth, this.handleMCPRequest.bind(this));
+    this.app.get('/mcp', applyAuth, this.handleMCPRequest.bind(this));
+    this.app.delete('/mcp', applyAuth, this.handleMCPRequest.bind(this));
+
+    // Protected user info endpoint
+    this.app.get('/user', applyAuth, (req, res): void => {
+      const authInfo = (req as any).auth as AuthInfo;
+      
+      if (!authInfo) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+
+      res.json({
+        authenticated: true,
+        user: {
+          clientId: authInfo.clientId,
+          scopes: authInfo.scopes,
+          expiresAt: authInfo.expiresAt,
+          resource: authInfo.resource?.toString(),
+          sub: authInfo.extra?.['sub']
+        },
+        server: {
+          name: this.serverConfig.name,
+          book: this.config.book?.title
+        }
+      });
+    });
+
+    // Error handling middleware
+    this.app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      logger.error('Express error:', err);
+      res.status(500).json({
+        error: 'internal_server_error',
+        error_description: process.env['NODE_ENV'] === 'development' ? err.message : 'Internal server error'
+      });
+    });
+
+    // 404 handler
+    this.app.use((_req, res) => {
+      res.status(404).json({
+        error: 'not_found',
+        error_description: 'Endpoint not found'
+      });
+    });
+  }
+
+  /**
+   * Handle MCP requests through StreamableHTTP transport
+   */
+  private async handleMCPRequest(req: express.Request, res: express.Response): Promise<void> {
+    try {
+      const sessionId = req.headers['mcp-session-id'] as string;
+      const authInfo = (req as any).auth as AuthInfo;
+
+      if (authInfo) {
+        logger.debug('Authenticated MCP request', {
+          clientId: authInfo.clientId,
+          scopes: authInfo.scopes,
+          sessionId
+        });
+      }
+
+      let transport: StreamableHTTPServerTransport;
+
+      if (sessionId && this.transports.has(sessionId)) {
+        // Reuse existing transport
+        transport = this.transports.get(sessionId)!;
+      } else {
+        // Create new transport
+        transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          onsessioninitialized: (newSessionId: string) => {
+            logger.debug(`New session initialized: ${newSessionId}`);
+            this.transports.set(newSessionId, transport);
+          }
+        });
+
+        // Connect MCP server to transport if not already connected
+        if (!sessionId) {
+          await this.server.connect(transport);
+        }
+      }
+
+      // Add auth context to request for tools to access
+      (req as any).mcpAuth = authInfo;
+
+      // Handle the request through the transport
+      await transport.handleRequest(req as any, res, req.body);
+
+    } catch (error) {
+      logger.error('Error handling MCP request:', error);
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: 'internal_server_error',
+          error_description: 'Failed to process MCP request'
+        });
+      }
+    }
+  }
+
+  /**
+   * Initialize the server with configuration and OAuth
+   */
+  async initialize(): Promise<void> {
+    try {
+      logger.info('Loading book configuration...');
+      this.config = await YamlUtils.loadBookConfig(this.configPath);
+      
+      logger.info(`Loaded configuration for book: ${this.config.book.title} by ${this.config.book.author}`);
+      
+      // Setup OAuth authentication
+      if (process.env['ENABLE_OAUTH'] !== 'false') {
+        logger.info('Setting up OAuth authentication...');
+        await this.setupOAuth();
+      } else {
+        logger.warn('OAuth authentication disabled');
+      }
+      
+      // Connect MCP server to base transport
+      await this.server.connect(this.transport);
+      
+      // Setup tools
+      await this.setupTools();
+      
+      logger.info('MCP Resource Server initialized successfully');
+      
+    } catch (error) {
+      logger.error('Failed to initialize server:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Setup all tools based on configuration
+   */
+  private async setupTools(): Promise<void> {
+    logger.info('Setting up tools...');
+    
+    // Register all tools with OAuth context support
+    registerAllTools(this.server, this.config, {
+      supportsOAuth: !!this.authMiddleware,
+      getOAuthContext: (transport: any) => {
+        return (transport as any).mcpAuth;
+      }
+    });
+    
+    logger.info('All tools setup completed');
+  }
+
+  /**
+   * Start the MCP resource server
+   */
+  async start(): Promise<void> {
+    logger.info(`Starting ${this.serverConfig.name} v${this.serverConfig.version}`);
+    
+    try {
+      // Initialize if not already done
+      if (!this.config.book) {
+        await this.initialize();
+      }
+
+      // Setup Express middleware and routes
+      this.setupMiddleware();
+      this.setupRoutes();
+
+      // Start HTTP server
+      const httpServer = this.app.listen(this.serverConfig.port, this.serverConfig.host, () => {
+        logger.info('🚀 MCP Resource Server started successfully!');
+        logger.info(`📊 Book: ${this.config.book.title} by ${this.config.book.author}`);
+        logger.info(`🌐 HTTP Server: http://${this.serverConfig.host}:${this.serverConfig.port}`);
+        logger.info(`🔗 MCP Endpoint: http://${this.serverConfig.host}:${this.serverConfig.port}/mcp`);
+        logger.info(`🔐 OAuth Protected: ${!!this.authMiddleware}`);
+        logger.info(`📋 Resource Metadata: http://${this.serverConfig.host}:${this.serverConfig.port}/.well-known/oauth-protected-resource`);
+        logger.info(`💚 Health Check: http://${this.serverConfig.host}:${this.serverConfig.port}/health`);
+        logger.info(`📚 Available workflows: ${this.config.workflows.map((w: any) => w.name).join(', ')}`);
+      });
+
+      // Graceful shutdown handling
+      const gracefulShutdown = (signal: string) => {
+        logger.info(`${signal} received, shutting down gracefully...`);
+        
+        // Close all transports
+        for (const [sessionId, transport] of this.transports) {
+          try {
+            transport.close();
+            logger.debug(`Closed transport for session: ${sessionId}`);
+          } catch (error) {
+            logger.error(`Error closing transport for session ${sessionId}:`, error);
+          }
+        }
+        
+        httpServer.close(() => {
+          logger.info('MCP Resource Server closed');
+          process.exit(0);
+        });
+      };
+
+      process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+      process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+      
+    } catch (error) {
+      logger.error('Failed to start MCP Resource Server:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get server information
+   */
+  getServerInfo(): any {
+    return {
+      name: this.serverConfig.name,
+      version: this.serverConfig.version,
+      transport: 'streamable-http',
+      host: this.serverConfig.host,
+      port: this.serverConfig.port,
+      oauth: {
+        enabled: !!this.authMiddleware,
+        protectedResourceMetadata: '/.well-known/oauth-protected-resource',
+        authorizationServer: process.env['AUTH_SERVER_URL']
+      },
+      book: this.config.book ? {
+        title: this.config.book.title,
+        author: this.config.book.author,
+        domain: this.config.book.domain,
+        version: this.config.book.version
+      } : null,
+      workflows_count: this.config.workflows ? this.config.workflows.length : 0,
+      enabled_tools: this.config.tools ? 
+        Object.entries(this.config.tools)
+          .filter(([_, toolConfig]) => (toolConfig as any).enabled)
+          .map(([toolName, _]) => toolName) : [],
+      endpoints: {
+        mcp: '/mcp',
+        health: '/health',
+        info: '/info',
+        user: '/user',
+        oauth_metadata: '/.well-known/oauth-protected-resource'
+      }
+    };
+  }
+}
+
+/**
+ * Main entry point for MCP resource server
+ */
+async function main(): Promise<void> {
+  try {
+    // Get config path from environment or use default
+    const configPath = process.env['CONFIG_PATH'] || path.join(__dirname, '..', 'books', 'structure.yaml');
+    const port = parseInt(process.env['PORT'] || '3000');
+    const host = process.env['HOST'] || '0.0.0.0';
+    
+    logger.info('Starting MCP Resource Server...');
+    logger.info(`Using configuration: ${configPath}`);
+    logger.info(`Server will listen on: ${host}:${port}`);
+    
+    // Create and start server
+    const server = new MCPResourceServer(configPath, { host, port });
+    await server.start();
+    
+  } catch (error) {
+    logger.error('Failed to start MCP Resource Server:', error);
+    process.exit(1);
+  }
+}
+
+// Export for programmatic use
+export { MCPResourceServer };
+
+// Run if this is the main module
+if (require.main === module) {
+  main().catch((error) => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

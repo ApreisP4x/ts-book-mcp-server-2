@@ -1,0 +1,15 @@
+# Railway configuration for OAuth Authorization Server
+[build]
+builder = "nixpacks"
+
+[deploy]
+startCommand = "npm run start:auth-server"
+healthcheckPath = "/health"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
+
+[env]
+NODE_ENV = "production"
+AUTH_SERVER_HOST = "0.0.0.0"
+OAUTH_DEV_MODE = "false"
