@@ -170,11 +170,15 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     resource?: URL
   ): Promise<OAuthTokens> {
     try {
-      logger.info('Exchanging authorization code', {
+      logger.info('🔄 Starting token exchange process', {
         clientId: client.client_id,
+        clientName: client.client_name,
         authCode: authorizationCode.substring(0, 8) + '...',
         hasCodeVerifier: !!codeVerifier,
-        resource: resource?.toString()
+        codeVerifierLength: codeVerifier?.length,
+        resource: resource?.toString(),
+        redirectUri: _redirectUri,
+        timestamp: new Date().toISOString()
       });
 
       // Get stored authorization data
@@ -206,6 +210,14 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
 
       // Verify PKCE (REQUIRED)
       const isDevelopmentMode = process.env['OAUTH_DEV_MODE'] === 'true';
+      
+      logger.info('🔐 Starting PKCE verification', {
+        hasCodeVerifier: !!codeVerifier,
+        codeVerifierLength: codeVerifier?.length,
+        storedChallenge: codeData.params.codeChallenge,
+        isDevelopmentMode,
+        clientId: client.client_id
+      });
       
       if (!codeVerifier) {
         if (isDevelopmentMode) {
@@ -254,6 +266,12 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
 
       // Clean up used authorization code
       this.authorizationCodes.delete(authorizationCode);
+      
+      logger.info('✅ PKCE verification successful, generating access token', {
+        clientId: client.client_id,
+        scopes: codeData.params.scopes,
+        resource: resource?.toString() || codeData.params.resource?.toString()
+      });
 
       // For demo purposes, generate our own access token
       // In production, you might exchange with Auth0's token endpoint
@@ -270,18 +288,40 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
         scope: (codeData.params.scopes || []).join(' ')
       };
 
-      logger.info('Successfully exchanged authorization code for tokens');
+      logger.info('🎉 Successfully exchanged authorization code for tokens', {
+        tokenType: tokens.token_type,
+        expiresIn: tokens.expires_in,
+        scope: tokens.scope,
+        accessTokenPreview: accessToken.substring(0, 20) + '...'
+      });
+      
       return tokens;
 
     } catch (error) {
-      logger.error('Token exchange error:', {
-        error,
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
+      logger.error('❌ Token exchange failed', {
+        error: error instanceof Error ? {
+          name: error.name,
+          message: error.message,
+          stack: error.stack
+        } : error,
+        errorType: typeof error,
+        errorString: String(error),
         clientId: client.client_id,
-        authCode: authorizationCode.substring(0, 8) + '...'
+        clientName: client.client_name,
+        authCode: authorizationCode.substring(0, 8) + '...',
+        hasCodeVerifier: !!codeVerifier,
+        resource: resource?.toString(),
+        timestamp: new Date().toISOString(),
+        availableCodes: Array.from(this.authorizationCodes.keys()).map(code => code.substring(0, 8) + '...'),
+        totalCodes: this.authorizationCodes.size
       });
-      throw error;
+      
+      // Re-throw with more context
+      if (error instanceof Error) {
+        throw new Error(`Token exchange failed: ${error.message}`);
+      } else {
+        throw new Error(`Token exchange failed: ${String(error)}`);
+      }
     }
   }
 
