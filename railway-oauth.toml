@@ -2,7 +2,8 @@
 # Use this when creating the OAuth service in Railway
 
 [build]
-builder = "nixpacks"
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.oauth"
 
 [deploy]
 startCommand = "npm run start:auth-server"
@@ -13,6 +14,15 @@ restartPolicyMaxRetries = 3
 
 [env]
 NODE_ENV = "production"
+HOST = "0.0.0.0"
+DISABLE_LOGGING_COLORS = "true"
 AUTH_SERVER_HOST = "0.0.0.0"
+AUTH_SERVER_PORT = "3000"
 OAUTH_DEV_MODE = "false"
-SERVER_TYPE = "oauth"
+REQUIRE_CLIENT_AUTH = "false"
+TOKEN_LIFETIME = "3600"
+REFRESH_TOKEN_LIFETIME = "2592000"
+SUPPORTED_SCOPES = "openid,profile,email,mcp:access,mcp:tools"
+RATE_LIMIT_POINTS = "200"
+RATE_LIMIT_DURATION = "60"
+RATE_LIMIT_BLOCK_DURATION = "60"

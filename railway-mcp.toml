@@ -2,7 +2,8 @@
 # Use this when creating the MCP service in Railway
 
 [build]
-builder = "nixpacks"
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.mcp"
 
 [deploy]
 startCommand = "npm run start:mcp-server"
@@ -14,6 +15,14 @@ restartPolicyMaxRetries = 3
 [env]
 NODE_ENV = "production"
 HOST = "0.0.0.0"
+DISABLE_LOGGING_COLORS = "true"
 ENABLE_OAUTH = "true"
 OAUTH_DEV_MODE = "false"
-SERVER_TYPE = "mcp"
+CONFIG_PATH = "./books/structure.yaml"
+REQUIRE_CLIENT_AUTH = "false"
+TOKEN_LIFETIME = "3600"
+REFRESH_TOKEN_LIFETIME = "2592000"
+SUPPORTED_SCOPES = "openid,profile,email,mcp:access,mcp:tools"
+RATE_LIMIT_POINTS = "200"
+RATE_LIMIT_DURATION = "60"
+RATE_LIMIT_BLOCK_DURATION = "60"
