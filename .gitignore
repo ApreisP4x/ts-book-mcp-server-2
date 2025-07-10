@@ -6,6 +6,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Archives
+archives/
+
 # Runtime data
 pids
 *.pid
