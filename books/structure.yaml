@@ -308,6 +308,10 @@ tools:
   check_brain_response:
     enabled: true
     config: {}
+
+  think_as:
+    enabled: true
+    config: {}
   
   rag:
     enabled: true

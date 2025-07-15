@@ -81,9 +81,10 @@ export class Logger {
  * Create a logger instance
  */
 export function createLogger(name: string, config?: Partial<LoggingConfig>): Logger {
+  const isDebugLogging = process.env['DEBUG_LOGGING'] === 'true';
   const defaultConfig: LoggingConfig = {
-    level: process.env['NODE_ENV'] === 'development' ? 'debug' : 'info',
-    colored: true,
+    level: isDebugLogging ? 'debug' : (process.env['NODE_ENV'] === 'development' ? 'debug' : 'info'),
+    colored: process.env['DISABLE_LOGGING_COLORS'] !== 'true',
     format: '%(asctime)s [%(levelname)s] %(name)s: %(message)s'
   };
 
