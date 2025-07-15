@@ -397,8 +397,6 @@ class MCPAuthorizationServer {
       try {
         const clients = await this.clientStore.listClients();
         const stats = this.clientStore.getStats();
-        const approvalStats = this.clientStore.getApprovalStats();
-        
         res.json({
           clients: clients.map(client => ({
             client_id: client.client_id,
@@ -406,11 +404,9 @@ class MCPAuthorizationServer {
             grant_types: client.grant_types,
             scope: client.scope,
             redirect_uris: client.redirect_uris,
-            client_id_issued_at: client.client_id_issued_at,
-            is_approved: this.clientStore.isClientApproved(client.client_id)
+            client_id_issued_at: client.client_id_issued_at
           })),
-          stats,
-          approvalStats
+          stats
         });
       } catch (error) {
         logger.error('Admin clients error:', error);
@@ -451,13 +447,6 @@ class MCPAuthorizationServer {
           logger.info(`💚 Health Check: ${this.baseUrl}/health`);
           logger.info(`🛠️ Admin Panel: ${this.baseUrl}/admin/clients`);
           
-          // Log client approval information
-          const approvalStats = this.clientStore.getApprovalStats();
-          logger.info(`✅ Pre-approved clients: ${approvalStats.totalApproved}`);
-          approvalStats.approvedClients.forEach((clientId, index) => {
-            const isClaudeDesktop = clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c';
-            logger.info(`   ${index + 1}. ${clientId}${isClaudeDesktop ? ' (Claude Desktop)' : ''}`);
-          });
           
           resolve();
         });

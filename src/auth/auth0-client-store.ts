@@ -2,7 +2,6 @@ import { randomUUID } from 'crypto';
 import { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { createLogger } from '../utils/logger';
-import { ClientApprovalStore } from './client-approval-store';
 
 const logger = createLogger('Auth0ClientStore');
 
@@ -12,10 +11,8 @@ const logger = createLogger('Auth0ClientStore');
  */
 export class Auth0ClientStore implements OAuthRegisteredClientsStore {
   private clients: Map<string, OAuthClientInformationFull> = new Map();
-  private clientApprovalStore: ClientApprovalStore;
   
   constructor() {
-    this.clientApprovalStore = new ClientApprovalStore();
   }
 
   /**
@@ -33,83 +30,12 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       return client;
     }
     
-    // Check if client is pre-approved (e.g., Claude Desktop fallback client)
-    if (this.clientApprovalStore.isClientApproved(clientId)) {
-      logger.info('Client not found but is approved, registering dynamically', { clientId });
-      
-      // Register the approved client on-the-fly
-      client = await this.registerApprovedClient(clientId);
-      return client;
-    }
-    
-    logger.debug('Client not found and not approved', { clientId });
+    logger.debug('Client not found', { clientId });
     return undefined;
   }
 
-  /**
-   * Register an approved client with default configuration
-   * Used for pre-approved clients like Claude Desktop's fallback client
-   */
-  private async registerApprovedClient(clientId: string): Promise<OAuthClientInformationFull> {
-    const issuedAt = Math.floor(Date.now() / 1000);
-    const clientName = this.getClientNameForId(clientId);
-    const redirectUris = this.getDefaultRedirectUris(clientId);
-    
-    const requiredScopes = ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'];
-    const finalScopeString = requiredScopes.join(' ');
-    
-    const clientInformation: OAuthClientInformationFull = {
-      client_id: clientId,
-      // Don't generate client_secret for public clients (token_endpoint_auth_method: 'none')
-      client_secret: undefined,
-      client_id_issued_at: issuedAt,
-      client_secret_expires_at: 0, // Never expires
-      client_name: clientName,
-      redirect_uris: redirectUris,
-      token_endpoint_auth_method: 'none',
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-      scope: finalScopeString
-    };
-    
-    // Store the registered client
-    this.clients.set(clientId, clientInformation);
-    
-    logger.info('Successfully registered approved client', {
-      clientId,
-      clientName,
-      redirectUris,
-      scopeCount: requiredScopes.length,
-      authMethod: clientInformation.token_endpoint_auth_method,
-      hasClientSecret: !!clientInformation.client_secret,
-      isPublicClient: clientInformation.token_endpoint_auth_method === 'none'
-    });
-    
-    return clientInformation;
-  }
   
-  /**
-   * Get a human-readable name for known client IDs
-   */
-  private getClientNameForId(clientId: string): string {
-    if (clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c') {
-      return 'Claude Desktop';
-    }
-    return `MCP Client ${clientId.substring(0, 8)}`;
-  }
   
-  /**
-   * Get default redirect URIs for known client IDs
-   */
-  private getDefaultRedirectUris(clientId: string): string[] {
-    if (clientId === '1047602d-a3b1-4ca4-be04-3269fe20b06c') {
-      // Claude Desktop uses this specific callback URI
-      return [
-        'https://claude.ai/api/mcp/auth_callback'
-      ];
-    }
-    return ['http://localhost:3000/callback'];
-  }
   
   /**
    * Register a new client with dynamic registration
@@ -299,24 +225,4 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
     };
   }
   
-  /**
-   * Check if a client is approved
-   */
-  isClientApproved(clientId: string): boolean {
-    return this.clientApprovalStore.isClientApproved(clientId);
-  }
-  
-  /**
-   * Approve a client
-   */
-  approveClient(clientId: string): void {
-    this.clientApprovalStore.approveClient(clientId);
-  }
-  
-  /**
-   * Get client approval statistics
-   */
-  getApprovalStats(): { totalApproved: number; approvedClients: string[] } {
-    return this.clientApprovalStore.getStats();
-  }
 }
