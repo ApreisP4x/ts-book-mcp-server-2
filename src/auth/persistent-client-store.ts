@@ -86,31 +86,11 @@ export class PersistentClientStore {
    */
   private loadData(): void {
     if (!fs.existsSync(this.clientsFile)) {
-      logger.info('No existing client data found, checking for initial data to import');
+      logger.info('No existing client data found, creating initial clients');
       
-      // Check for initial data file to import on first startup
-      const initialDataPath = path.join(process.cwd(), 'data', 'initial-clients.json');
-      if (fs.existsSync(initialDataPath)) {
-        try {
-          logger.info('Found initial client data, importing automatically');
-          const initialData = JSON.parse(fs.readFileSync(initialDataPath, 'utf8'));
-          if (this.validateData(initialData)) {
-            this.data = initialData;
-            this.saveData(); // Persist the imported data
-            logger.info('Successfully imported initial client data', {
-              totalClients: this.data.metadata.totalClients
-            });
-            return;
-          } else {
-            logger.warn('Initial data file format is invalid, skipping import');
-          }
-        } catch (error) {
-          logger.error('Failed to import initial data:', error);
-        }
-      }
-      
-      logger.info('Starting with empty client store');
-      this.saveData(); // Create initial file
+      // Create initial clients directly in code
+      this.createInitialClients();
+      this.saveData(); // Persist the initial data
       return;
     }
 
@@ -138,6 +118,46 @@ export class PersistentClientStore {
       }
       this.saveData(); // Start fresh
     }
+  }
+
+  /**
+   * Create initial OAuth clients on first startup
+   */
+  private createInitialClients(): void {
+    const initialClients = {
+      'b417c0cf-3784-4830-b88f-b7a06d3b6cd1': {
+        client_id: 'b417c0cf-3784-4830-b88f-b7a06d3b6cd1',
+        client_secret: 'original-secret-1',
+        client_name: 'claudeai',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        scope: 'openid profile email mcp:access mcp:tools',
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        client_id_issued_at: 1752659050,
+        client_secret_expires_at: 0,
+        token_endpoint_auth_method: 'client_secret_post'
+      },
+      '94e4d77f-bc13-45dc-902b-31c5e2101def': {
+        client_id: '94e4d77f-bc13-45dc-902b-31c5e2101def',
+        client_secret: 'original-secret-2',
+        client_name: 'claudeai',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        scope: 'openid profile email mcp:access mcp:tools',
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        client_id_issued_at: 1752666454,
+        client_secret_expires_at: 0,
+        token_endpoint_auth_method: 'client_secret_post'
+      }
+    };
+
+    this.data.clients = initialClients;
+    this.data.metadata.totalClients = Object.keys(initialClients).length;
+    
+    logger.info('Created initial OAuth clients', {
+      totalClients: this.data.metadata.totalClients,
+      clientIds: Object.keys(initialClients)
+    });
   }
 
   /**
