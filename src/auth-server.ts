@@ -300,13 +300,13 @@ class MCPAuthorizationServer {
     });
 
     // Add middleware to fix MCP Inspector resource=undefined issue
-    this.app.use('/token', this.sanitizeTokenRequest.bind(this));
+    this.app.use('/oauth/token', this.sanitizeTokenRequest.bind(this));
     
     // Add debug logging before MCP SDK router
-    this.app.use('/token', this.debugMcpSdkRequest.bind(this));
+    this.app.use('/oauth/token', this.debugMcpSdkRequest.bind(this));
     
     // Add MCP OAuth router with our Auth0 provider
-    this.app.use(mcpAuthRouter({
+    this.app.use('/oauth', mcpAuthRouter({
       provider: this.provider,
       issuerUrl: new URL(this.baseUrl),
       scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'],
@@ -315,7 +315,7 @@ class MCPAuthorizationServer {
     }));
     
     // Add middleware to catch MCP SDK responses/errors
-    this.app.use('/token', this.debugMcpSdkResponse.bind(this));
+    this.app.use('/oauth/token', this.debugMcpSdkResponse.bind(this));
 
     // Token introspection endpoint for resource servers
     this.app.post('/introspect', async (req, res): Promise<void> => {
@@ -461,7 +461,7 @@ class MCPAuthorizationServer {
           logger.info(`🌐 Server URL: ${this.baseUrl}`);
           logger.info(`🔐 Auth0 Domain: ${process.env['AUTH0_DOMAIN']}`);
           logger.info(`📋 Metadata: ${this.baseUrl}/.well-known/oauth-authorization-server`);
-          logger.info(`🔑 Registration: ${this.baseUrl}/register`);
+          logger.info(`🔑 Registration: ${this.baseUrl}/oauth/register`);
           logger.info(`💚 Health Check: ${this.baseUrl}/health`);
           logger.info(`🛠️ Admin Panel: ${this.baseUrl}/admin/clients`);
           
