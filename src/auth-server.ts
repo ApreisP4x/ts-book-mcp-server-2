@@ -498,6 +498,12 @@ class MCPAuthorizationServer {
       scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools']
     });
     
+    // Override endpoints to reflect correct /oauth/* paths
+    (metadata as any).authorization_endpoint = `${this.baseUrl}/oauth/authorize`;
+    (metadata as any).token_endpoint = `${this.baseUrl}/oauth/token`;
+    (metadata as any).registration_endpoint = `${this.baseUrl}/oauth/register`;
+    (metadata as any).revocation_endpoint = `${this.baseUrl}/oauth/revoke`;
+    
     // Add our custom introspection endpoint
     (metadata as any).introspection_endpoint = `${this.baseUrl}/introspect`;
     (metadata as any).debug_enhanced = true;
