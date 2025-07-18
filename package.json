@@ -18,7 +18,7 @@
     "dev:production": "ts-node src/production-server.ts",
     "dev:oauth": "ts-node src/oauth-http-server.ts",
     "dev:auth-server": "ts-node src/auth-server.ts",
-    "dev:mcp-server": "ts-node src/mcp-resource-server.ts",
+    "dev:mcp-server": "ts-node -r dotenv/config src/mcp-resource-server.ts dotenv_config_path=.env.mcp-dev",
     "watch": "tsc --watch",
     "test": "jest",
     "test:oauth": "ts-node test-oauth-local.ts",

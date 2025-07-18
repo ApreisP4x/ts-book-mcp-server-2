@@ -74,7 +74,7 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
             next_step_needed: { type: 'boolean', description: 'Whether another step is needed' },
             step_type: {
               type: 'string',
-              enum: ['analyze_problem', 'identify_role', 'create_prompt', 'solve_as_role', 'validate_analysis'],
+              enum: ['analyze_problem', 'identify_role', 'create_prompt', 'solve_as_role', 'validate_analysis', 'get_artefact'],
               description: 'Type of step in the think-as process'
             },
             content: { type: 'string', description: 'The main content for this step' },

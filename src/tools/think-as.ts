@@ -1,6 +1,8 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ThinkAsSchema, ThinkAsParams, ToolResponse } from '../types';
 import { createLogger } from '../utils/logger';
+import * as fs from 'fs';
+import * as path from 'path';
 
 const logger = createLogger('ThinkAs');
 
@@ -66,6 +68,34 @@ export async function handleThinkAs(args: any): Promise<any> {
     // Generate guidance for the NEXT step
     const nextStepGuidance = getNextStepGuidance(adjustedParams);
     
+    // Handle GET_ARTEFACT step specially
+    if (adjustedParams.step_type === 'get_artefact') {
+      const artifactCode = await getArtefactCode();
+      
+      const response: ToolResponse = {
+        success: true,
+        data: {
+          step_number: adjustedParams.step_number,
+          total_steps: adjustedParams.total_steps,
+          next_step_needed: false, // This is the final step
+          step_type: adjustedParams.step_type,
+          content: adjustedParams.content,
+          artifact_code: artifactCode,
+          validation,
+          next_step_guidance: nextStepGuidance,
+          status: 'success'
+        },
+        message: `Retrieved artifact code for visualization`
+      };
+      
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify(response, null, 2)
+        }]
+      };
+    }
+
     // Build comprehensive response data
     const responseData: ThinkAsResponseData = {
       step_number: adjustedParams.step_number,
@@ -201,6 +231,13 @@ function validateStepProgression(stepData: ThinkAsParams): ValidationResult {
         validation.valid = false;
       }
       break;
+      
+    case 'get_artefact':
+      // Artifact retrieval step - minimal validation needed
+      if (stepData.content.split(' ').length < 5) {
+        validation.warnings.push('Artifact retrieval explanation seems too brief');
+      }
+      break;
   }
   
   return validation;
@@ -233,6 +270,7 @@ Craft a detailed role prompt that includes:
     case 'create_prompt':
       return `Next: SOLVE_AS_ROLE
 Apply the role's expertise to solve the problem:
+- ONLY if it is relevant, you should FIRST fetch information on internet to support your analysis or use other MCP tools
 - Think exactly as this expert would think
 - Use the role's specific knowledge, methods, and terminology
 - Consider the role's typical concerns and priorities
@@ -261,15 +299,20 @@ Set new_perspective_relevant=true to add another expert, or false to proceed wit
       
     case 'validate_analysis':
       if (stepData.new_perspective_relevant) {
-        return `LOOP BACK to: IDENTIFY_ROLE
-Now identify a DIFFERENT expert who would bring a complementary perspective:
+        return `YOU MUST NOW IMPERATIVELY LOOP BACK to the step: IDENTIFY_ROLE
+Now identify a DIFFERENT expert who would bring a complementary perspective and CALL THE TOOL AGAIN:
 - Choose a role that would see the problem from a different angle
 - Consider experts from different domains or with different priorities
 - Avoid choosing similar roles (don't pick two types of doctors)
 - Think about who might challenge or complement the first expert's analysis`;
       } else {
         return `Analysis complete! Since the user does not have access to your successive thinking steps:
-Present the expert analysis in a clear, pedagogical format:
+
+IF: You are a Claude Desktop or Claude Web instance ONLY
+THEN: You MUST IMPERATIVELY call the tool again with the GET_ARTEFACT step to get the visualization code.
+OTHERWISE: Present the expert analysis in a clear, pedagogical format.
+
+IN BOTH CASES THE FOLLOWING INSTRUCTIONS MUST BE FOLLOWED FOR THE SYNTHESIS:
 - You need to restitute maximum information of the expert's analysis
 - Start with a clear and structured summary of the problem
 - Present the expert's perspective(s) in an accessible but thorough and exhaustive way
@@ -282,8 +325,54 @@ Present the expert analysis in a clear, pedagogical format:
 - If multiple experts were consulted, show how their perspectives complement each other`;
       }
       
+    case 'get_artefact':
+      return `Artifact code retrieved! You should now:
+1. Create a React component artifact in Claude Desktop or Claude Web using the provided code
+2. Replace the sample processData array with your actual analysis data
+3. The component will provide an interactive visualization of your think-as analysis
+4. Present the final analysis to the user in a clear, structured format as well`;
+      
     default:
       return 'Continue with the next step in the think-as process.';
+  }
+}
+
+/**
+ * Get artifact code for visualization
+ */
+async function getArtefactCode(): Promise<string> {
+  try {
+    const artefactPath = path.join(__dirname, 'artefacts', 'think_as_artefact.md');
+    const content = fs.readFileSync(artefactPath, 'utf8');
+    
+    // Extract the code between the triple backticks
+    const codeMatch = content.match(/```[\s\S]*?\n([\s\S]*?)```/);
+    if (!codeMatch) {
+      throw new Error('Could not find artifact code in markdown file');
+    }
+    
+    const artifactCode = codeMatch[1];
+    
+    const instructions = `The goal now is to retrieve to the user the different steps of the analysis. If you are Claude on Claude Desktop or Claude Web, please create an artefact with this exact following code. You MUST then adapt the processData with this previous 'think_as' analysis without making extra changes.
+
+Here is the React component code to create as an artifact:
+
+\`\`\`typescript
+${artifactCode}
+\`\`\`
+
+IMPORTANT INSTRUCTIONS:
+1. Create this as a React component artifact in Claude Desktop or Claude Web
+2. Replace the sample processData array (lines 17-72) with the actual data from your think_as analysis
+3. Keep all other code exactly the same - only modify the processData array
+4. Each step from your analysis should become an object in the processData array
+5. Include all relevant fields like problem_analysis, role_identified, role_prompt, solution, etc.
+6. The component will automatically visualize your analysis steps in an interactive format`;
+
+    return instructions;
+  } catch (error) {
+    logger.error('Error reading artifact code:', error);
+    return 'Error: Could not retrieve artifact code. Please ensure the artifact file exists at src/tools/artefacts/think_as_artefact.md';
   }
 }
 
@@ -304,6 +393,7 @@ Six-step process:
 3. CREATE_PROMPT: Craft a detailed role prompt with expertise and context
 4. SOLVE_AS_ROLE: Apply the role's perspective to solve the problem
 5. VALIDATE_ANALYSIS: Evaluate if the analysis is complete or needs additional perspectives
+6. GET_ARTEFACT: Retrieve the artifact code for visualization
 
 This tool helps you get expert-level advice by:
 - Identifying the most relevant expertise needed

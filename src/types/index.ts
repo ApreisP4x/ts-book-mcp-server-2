@@ -70,7 +70,7 @@ export const ThinkAsSchema = z.object({
   step_number: z.number().min(1),
   total_steps: z.number().min(1),
   next_step_needed: z.boolean(),
-  step_type: z.enum(['analyze_problem', 'identify_role', 'create_prompt', 'solve_as_role', 'validate_analysis']),
+  step_type: z.enum(['analyze_problem', 'identify_role', 'create_prompt', 'solve_as_role', 'validate_analysis', 'get_artefact']),
   content: z.string(),
   role_identified: z.string().optional(),
   role_prompt: z.string().optional(),
