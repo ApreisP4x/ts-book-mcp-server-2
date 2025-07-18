@@ -3,7 +3,7 @@
   "clients": {
     "b417c0cf-3784-4830-b88f-b7a06d3b6cd1": {
       "client_id": "b417c0cf-3784-4830-b88f-b7a06d3b6cd1",
-      "client_secret": "restored-secret-1",
+      "client_secret": "original-secret-1",
       "client_name": "claudeai",
       "grant_types": ["authorization_code", "refresh_token"],
       "response_types": ["code"],
@@ -15,7 +15,7 @@
     },
     "94e4d77f-bc13-45dc-902b-31c5e2101def": {
       "client_id": "94e4d77f-bc13-45dc-902b-31c5e2101def",
-      "client_secret": "restored-secret-2",
+      "client_secret": "original-secret-2",
       "client_name": "claudeai",
       "grant_types": ["authorization_code", "refresh_token"],
       "response_types": ["code"],
@@ -27,7 +27,7 @@
     }
   },
   "metadata": {
-    "lastUpdated": "2025-01-17T15:00:00Z",
+    "lastUpdated": "2025-01-18T19:45:00Z",
     "totalClients": 2
   }
 }
