@@ -2,17 +2,44 @@ import { randomUUID } from 'crypto';
 import { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { createLogger } from '../utils/logger';
+import { PersistentClientStore } from './persistent-client-store';
 
 const logger = createLogger('Auth0ClientStore');
 
 /**
- * In-memory client store for OAuth dynamic registration
- * In production, this should use a persistent database
+ * OAuth client store with optional persistence support
+ * Uses in-memory storage with optional file-based persistence for Railway deployments
  */
 export class Auth0ClientStore implements OAuthRegisteredClientsStore {
   private clients: Map<string, OAuthClientInformationFull> = new Map();
+  private persistentStore: PersistentClientStore | null = null;
+  private readonly enablePersistence: boolean;
   
   constructor() {
+    // Check if persistence is enabled
+    this.enablePersistence = process.env['ENABLE_PERSISTENT_STORAGE'] === 'true';
+    
+    if (this.enablePersistence) {
+      try {
+        // Initialize persistent store
+        this.persistentStore = new PersistentClientStore();
+        
+        // Load existing clients from persistent storage
+        const persistedClients = this.persistentStore.getAllClients();
+        this.clients = persistedClients;
+        
+        logger.info('Loaded clients from persistent storage', {
+          clientCount: this.clients.size,
+          persistenceEnabled: true
+        });
+      } catch (error) {
+        logger.error('Failed to initialize persistent storage, falling back to in-memory only:', error);
+        this.persistentStore = null;
+        this.enablePersistence = false;
+      }
+    } else {
+      logger.info('Persistent storage disabled, using in-memory store only');
+    }
   }
 
   /**
@@ -93,12 +120,23 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       // Store the client
       this.clients.set(clientId, clientInformation);
       
+      // Persist to storage if enabled
+      if (this.persistentStore) {
+        try {
+          this.persistentStore.saveClient(clientId, clientInformation);
+        } catch (error) {
+          logger.error('Failed to persist client registration:', error);
+          // Continue anyway - in-memory storage still works
+        }
+      }
+      
       logger.info('Successfully registered OAuth client', {
         clientId,
         clientName: clientInformation.client_name,
         grantTypes: clientInformation.grant_types,
         registeredScopes: clientInformation.scope,
-        scopeCount: allScopes.length
+        scopeCount: allScopes.length,
+        persisted: !!this.persistentStore
       });
 
       return clientInformation;
@@ -177,9 +215,20 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
 
     this.clients.set(clientId, updatedClient);
     
+    // Persist to storage if enabled
+    if (this.persistentStore) {
+      try {
+        this.persistentStore.updateClient(clientId, updatedClient);
+      } catch (error) {
+        logger.error('Failed to persist client update:', error);
+        // Continue anyway - in-memory storage still works
+      }
+    }
+    
     logger.info('Updated OAuth client', {
       clientId,
-      updatedFields: Object.keys(clientMetadata)
+      updatedFields: Object.keys(clientMetadata),
+      persisted: !!this.persistentStore
     });
 
     return updatedClient;
@@ -197,7 +246,20 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
 
     this.clients.delete(clientId);
     
-    logger.info('Deleted OAuth client', { clientId });
+    // Remove from persistent storage if enabled
+    if (this.persistentStore) {
+      try {
+        this.persistentStore.deleteClient(clientId);
+      } catch (error) {
+        logger.error('Failed to delete client from persistent storage:', error);
+        // Continue anyway - in-memory deletion still works
+      }
+    }
+    
+    logger.info('Deleted OAuth client', { 
+      clientId,
+      persisted: !!this.persistentStore
+    });
   }
 
   /**
@@ -210,7 +272,12 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
   /**
    * Get client statistics
    */
-  getStats(): { totalClients: number; clientsByAuthMethod: Record<string, number> } {
+  getStats(): { 
+    totalClients: number; 
+    clientsByAuthMethod: Record<string, number>;
+    persistenceEnabled: boolean;
+    persistenceStats?: any;
+  } {
     const clients = Array.from(this.clients.values());
     const clientsByAuthMethod: Record<string, number> = {};
     
@@ -219,10 +286,56 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       clientsByAuthMethod[method] = (clientsByAuthMethod[method] || 0) + 1;
     }
     
-    return {
+    const stats: any = {
       totalClients: clients.length,
-      clientsByAuthMethod
+      clientsByAuthMethod,
+      persistenceEnabled: this.enablePersistence
     };
+    
+    // Add persistence stats if available
+    if (this.persistentStore) {
+      stats.persistenceStats = this.persistentStore.getStats();
+    }
+    
+    return stats;
+  }
+  
+  /**
+   * Export all client data (for backup/debugging)
+   */
+  exportClients(): Record<string, OAuthClientInformationFull> {
+    const exportData: Record<string, OAuthClientInformationFull> = {};
+    this.clients.forEach((client, id) => {
+      exportData[id] = client;
+    });
+    return exportData;
+  }
+  
+  /**
+   * Import client data (for restore/migration)
+   */
+  importClients(clientData: Record<string, OAuthClientInformationFull>, replace: boolean = false): void {
+    if (replace) {
+      this.clients.clear();
+    }
+    
+    Object.entries(clientData).forEach(([clientId, client]) => {
+      this.clients.set(clientId, client);
+      if (this.persistentStore) {
+        try {
+          this.persistentStore.saveClient(clientId, client);
+        } catch (error) {
+          logger.error('Failed to persist imported client:', error);
+        }
+      }
+    });
+    
+    logger.info('Imported clients', {
+      imported: Object.keys(clientData).length,
+      total: this.clients.size,
+      replace,
+      persisted: !!this.persistentStore
+    });
   }
   
 }

@@ -12,6 +12,9 @@ healthcheckTimeout = 300
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
+[volumes]
+"/data" = "oauth-client-storage"
+
 [env]
 NODE_ENV = "production"
 HOST = "0.0.0.0"
@@ -26,3 +29,6 @@ SUPPORTED_SCOPES = "openid,profile,email,mcp:access,mcp:tools"
 RATE_LIMIT_POINTS = "200"
 RATE_LIMIT_DURATION = "60"
 RATE_LIMIT_BLOCK_DURATION = "60"
+# Persistent storage configuration
+CLIENT_STORE_PATH = "/data/clients"
+ENABLE_PERSISTENT_STORAGE = "true"
