@@ -414,6 +414,24 @@ class MCPAuthorizationServer {
       }
     });
 
+    // Debug endpoint to check environment variables
+    this.app.get('/admin/debug', (_req, res): void => {
+      res.json({
+        environment: {
+          ENABLE_PERSISTENT_STORAGE: process.env['ENABLE_PERSISTENT_STORAGE'],
+          CLIENT_STORE_PATH: process.env['CLIENT_STORE_PATH'],
+          NODE_ENV: process.env['NODE_ENV']
+        },
+        persistence: {
+          enabled: this.clientStore.getStats().persistenceEnabled,
+          storePath: process.env['CLIENT_STORE_PATH'] || './data/clients'
+        },
+        filesystem: {
+          initialDataExists: require('fs').existsSync(require('path').join(process.cwd(), 'data', 'initial-clients.json'))
+        }
+      });
+    });
+
     // Error handling middleware
     this.app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       logger.error('Express error:', err);
