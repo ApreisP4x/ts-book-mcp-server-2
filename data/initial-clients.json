@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "clients": {
+    "b417c0cf-3784-4830-b88f-b7a06d3b6cd1": {
+      "client_id": "b417c0cf-3784-4830-b88f-b7a06d3b6cd1",
+      "client_secret": "restored-secret-1",
+      "client_name": "claudeai",
+      "grant_types": ["authorization_code", "refresh_token"],
+      "response_types": ["code"],
+      "scope": "openid profile email mcp:access mcp:tools",
+      "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+      "client_id_issued_at": 1752659050,
+      "client_secret_expires_at": 0,
+      "token_endpoint_auth_method": "client_secret_post"
+    },
+    "94e4d77f-bc13-45dc-902b-31c5e2101def": {
+      "client_id": "94e4d77f-bc13-45dc-902b-31c5e2101def",
+      "client_secret": "restored-secret-2",
+      "client_name": "claudeai",
+      "grant_types": ["authorization_code", "refresh_token"],
+      "response_types": ["code"],
+      "scope": "openid profile email mcp:access mcp:tools",
+      "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+      "client_id_issued_at": 1752666454,
+      "client_secret_expires_at": 0,
+      "token_endpoint_auth_method": "client_secret_post"
+    }
+  },
+  "metadata": {
+    "lastUpdated": "2025-01-17T15:00:00Z",
+    "totalClients": 2
+  }
+}
