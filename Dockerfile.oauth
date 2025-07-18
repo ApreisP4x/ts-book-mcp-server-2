@@ -33,6 +33,9 @@ RUN npm ci --only=production && npm cache clean --force
 # Copy built application from builder stage
 COPY --from=builder /app/dist ./dist
 
+# Copy data directory for initial client import (if exists)
+COPY --from=builder /app/data ./data 2>/dev/null || true
+
 # Create non-root user for security
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S oauth -u 1001
