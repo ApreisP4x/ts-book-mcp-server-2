@@ -47,6 +47,14 @@ export class PersistentClientStore {
    */
   private initialize(): void {
     try {
+      logger.info('🚀 Starting persistent store initialization', {
+        storePath: this.storePath,
+        clientsFile: this.clientsFile,
+        backupDir: this.backupDir,
+        processWorkingDir: process.cwd(),
+        environment: process.env['NODE_ENV']
+      });
+
       // Create directories if they don't exist
       this.ensureDirectories();
       
@@ -56,13 +64,23 @@ export class PersistentClientStore {
       // Start periodic backup
       this.startPeriodicBackup();
       
-      logger.info('Persistent client store initialized', {
+      logger.info('✅ Persistent client store initialized successfully', {
         storePath: this.storePath,
-        totalClients: this.data.metadata.totalClients
+        totalClients: this.data.metadata.totalClients,
+        clientsFileExists: fs.existsSync(this.clientsFile),
+        clientsFileSize: fs.existsSync(this.clientsFile) ? fs.statSync(this.clientsFile).size : 0
       });
     } catch (error) {
-      logger.error('Failed to initialize persistent store:', error);
-      throw new Error('Failed to initialize persistent client store');
+      logger.error('❌ CRITICAL: Failed to initialize persistent store', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        storePath: this.storePath,
+        clientsFile: this.clientsFile,
+        workingDirectory: process.cwd(),
+        processUid: process.getuid?.(),
+        processGid: process.getgid?.()
+      });
+      throw new Error(`Failed to initialize persistent client store: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -70,14 +88,85 @@ export class PersistentClientStore {
    * Ensure required directories exist
    */
   private ensureDirectories(): void {
-    if (!fs.existsSync(this.storePath)) {
-      fs.mkdirSync(this.storePath, { recursive: true });
-      logger.info('Created store directory:', this.storePath);
+    try {
+      logger.info('📁 Checking/creating directories', {
+        storePath: this.storePath,
+        backupDir: this.backupDir,
+        storePathExists: fs.existsSync(this.storePath),
+        backupDirExists: fs.existsSync(this.backupDir)
+      });
+
+      if (!fs.existsSync(this.storePath)) {
+        logger.info('📁 Creating store directory', { path: this.storePath });
+        fs.mkdirSync(this.storePath, { recursive: true });
+        
+        // Verify creation and permissions
+        const stats = fs.statSync(this.storePath);
+        logger.info('✅ Store directory created successfully', {
+          path: this.storePath,
+          isDirectory: stats.isDirectory(),
+          mode: stats.mode.toString(8),
+          uid: stats.uid,
+          gid: stats.gid
+        });
+      } else {
+        const stats = fs.statSync(this.storePath);
+        logger.info('📁 Store directory exists', {
+          path: this.storePath,
+          isDirectory: stats.isDirectory(),
+          mode: stats.mode.toString(8),
+          uid: stats.uid,
+          gid: stats.gid
+        });
+      }
+      
+      if (!fs.existsSync(this.backupDir)) {
+        logger.info('📁 Creating backup directory', { path: this.backupDir });
+        fs.mkdirSync(this.backupDir, { recursive: true });
+        
+        const stats = fs.statSync(this.backupDir);
+        logger.info('✅ Backup directory created successfully', {
+          path: this.backupDir,
+          isDirectory: stats.isDirectory(),
+          mode: stats.mode.toString(8)
+        });
+      }
+
+      // Test write permissions
+      this.testDirectoryPermissions();
+
+    } catch (error) {
+      logger.error('❌ CRITICAL: Failed to create directories', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        storePath: this.storePath,
+        backupDir: this.backupDir,
+        processUid: process.getuid?.(),
+        processGid: process.getgid?.()
+      });
+      throw error;
     }
-    
-    if (!fs.existsSync(this.backupDir)) {
-      fs.mkdirSync(this.backupDir, { recursive: true });
-      logger.info('Created backup directory:', this.backupDir);
+  }
+
+  /**
+   * Test directory write permissions
+   */
+  private testDirectoryPermissions(): void {
+    try {
+      const testFile = path.join(this.storePath, '.write-test');
+      logger.info('🔒 Testing directory write permissions', { testFile });
+      
+      fs.writeFileSync(testFile, 'test');
+      fs.unlinkSync(testFile);
+      
+      logger.info('✅ Directory write permissions confirmed', { storePath: this.storePath });
+    } catch (error) {
+      logger.error('❌ CRITICAL: Directory not writable', {
+        error: error instanceof Error ? error.message : String(error),
+        storePath: this.storePath,
+        testFile: path.join(this.storePath, '.write-test')
+      });
+      throw new Error(`Store directory is not writable: ${this.storePath}`);
     }
   }
 
@@ -85,42 +174,105 @@ export class PersistentClientStore {
    * Load data from disk
    */
   private loadData(): void {
-    if (!fs.existsSync(this.clientsFile)) {
-      logger.info('No existing client data found, starting with empty store');
-      logger.info('Volume mount path:', { 
-        storePath: this.storePath,
-        clientsFile: this.clientsFile,
-        exists: fs.existsSync(this.storePath)
-      });
-      
-      // Start with empty store - no pre-populated clients
-      this.saveData(); // Create initial empty file
-      return;
-    }
-
     try {
+      logger.info('📂 Loading client data from volume', {
+        clientsFile: this.clientsFile,
+        fileExists: fs.existsSync(this.clientsFile),
+        storePath: this.storePath,
+        storePathExists: fs.existsSync(this.storePath)
+      });
+
+      if (!fs.existsSync(this.clientsFile)) {
+        logger.info('📄 No existing client data found, creating initial empty store', {
+          clientsFile: this.clientsFile,
+          storePath: this.storePath,
+          storePathExists: fs.existsSync(this.storePath),
+          willCreateInitialFile: true
+        });
+        
+        // Start with empty store - no pre-populated clients
+        this.saveData(); // Create initial empty file
+        
+        logger.info('✅ Initial empty store file created', {
+          clientsFile: this.clientsFile,
+          newFileExists: fs.existsSync(this.clientsFile),
+          newFileSize: fs.existsSync(this.clientsFile) ? fs.statSync(this.clientsFile).size : 0
+        });
+        return;
+      }
+
+      const stats = fs.statSync(this.clientsFile);
+      logger.info('📊 Client data file found', {
+        clientsFile: this.clientsFile,
+        fileSize: stats.size,
+        lastModified: stats.mtime.toISOString(),
+        isFile: stats.isFile(),
+        permissions: stats.mode.toString(8)
+      });
+
       const fileContent = fs.readFileSync(this.clientsFile, 'utf8');
+      logger.info('📖 Successfully read client data file', {
+        contentLength: fileContent.length,
+        firstChars: fileContent.substring(0, 100)
+      });
+
       const loadedData = JSON.parse(fileContent) as ClientStoreData;
+      logger.info('✅ Successfully parsed JSON data', {
+        version: loadedData.version,
+        clientCount: Object.keys(loadedData.clients || {}).length,
+        lastUpdated: loadedData.metadata?.lastUpdated,
+        hasMetadata: !!loadedData.metadata
+      });
       
       // Validate loaded data
       if (this.validateData(loadedData)) {
         this.data = loadedData;
-        logger.info('Loaded client data from disk', {
+        logger.info('✅ Client data loaded and validated successfully', {
           totalClients: this.data.metadata.totalClients,
-          lastUpdated: this.data.metadata.lastUpdated
+          lastUpdated: this.data.metadata.lastUpdated,
+          clientIds: Object.keys(this.data.clients),
+          dataStructureValid: true
         });
       } else {
-        logger.warn('Invalid data format, creating backup and starting fresh');
+        logger.error('❌ CRITICAL: Invalid data format detected', {
+          loadedData: JSON.stringify(loadedData, null, 2),
+          clientsFile: this.clientsFile,
+          action: 'creating_backup_and_starting_fresh'
+        });
+        
         this.createBackup('corrupted');
         this.saveData();
+        
+        logger.warn('⚠️ Started fresh after corrupted data, backup created');
       }
     } catch (error) {
-      logger.error('Failed to load client data:', error);
-      // Create backup of corrupted file
+      logger.error('❌ CRITICAL: Failed to load client data from volume', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        clientsFile: this.clientsFile,
+        fileExists: fs.existsSync(this.clientsFile),
+        fileSize: fs.existsSync(this.clientsFile) ? fs.statSync(this.clientsFile).size : 0,
+        storePath: this.storePath,
+        storePathExists: fs.existsSync(this.storePath),
+        errorType: error instanceof Error ? error.constructor.name : typeof error
+      });
+      
+      // Create backup of corrupted file if it exists
       if (fs.existsSync(this.clientsFile)) {
-        this.createBackup('error');
+        try {
+          this.createBackup('error');
+          logger.info('📦 Created backup of corrupted file before starting fresh');
+        } catch (backupError) {
+          logger.error('❌ Failed to create backup of corrupted file', {
+            backupError: backupError instanceof Error ? backupError.message : String(backupError)
+          });
+        }
       }
-      this.saveData(); // Start fresh
+      
+      // Start fresh with empty data
+      this.saveData();
+      
+      logger.warn('⚠️ Started fresh after load error, attempting to save empty data');
     }
   }
 
@@ -160,25 +312,130 @@ export class PersistentClientStore {
    */
   private saveDataImmediate(): void {
     try {
+      logger.info('💾 Starting immediate save to volume', {
+        storePath: this.storePath,
+        clientsFile: this.clientsFile,
+        currentClientCount: Object.keys(this.data.clients).length,
+        dataStructure: {
+          version: this.data.version,
+          clientIds: Object.keys(this.data.clients)
+        }
+      });
+
       // Update metadata
       this.data.metadata.lastUpdated = new Date().toISOString();
       this.data.metadata.totalClients = Object.keys(this.data.clients).length;
 
-      // Write to temporary file first
+      logger.info('📝 Metadata updated for save', {
+        lastUpdated: this.data.metadata.lastUpdated,
+        totalClients: this.data.metadata.totalClients
+      });
+
+      // Write to temporary file first (atomic operation)
       const tempFile = `${this.clientsFile}.tmp`;
-      fs.writeFileSync(tempFile, JSON.stringify(this.data, null, 2), 'utf8');
+      logger.info('✍️ Writing to temporary file', {
+        tempFile,
+        originalFile: this.clientsFile,
+        jsonDataLength: JSON.stringify(this.data).length
+      });
+
+      const jsonContent = JSON.stringify(this.data, null, 2);
+      fs.writeFileSync(tempFile, jsonContent, 'utf8');
       
-      // Atomic rename
+      // Verify temporary file was written correctly
+      const tempStats = fs.statSync(tempFile);
+      logger.info('✅ Temporary file written successfully', {
+        tempFile,
+        fileSize: tempStats.size,
+        isFile: tempStats.isFile(),
+        expectedSize: jsonContent.length
+      });
+
+      // Verify we can read the temp file back
+      const verifyContent = fs.readFileSync(tempFile, 'utf8');
+      const verifyData = JSON.parse(verifyContent);
+      logger.info('🔍 Temporary file verification successful', {
+        tempFile,
+        clientCountInFile: Object.keys(verifyData.clients || {}).length,
+        dataIntegrity: verifyData.version === this.data.version
+      });
+      
+      // Atomic rename from temp to final file
+      logger.info('🔄 Performing atomic rename', {
+        from: tempFile,
+        to: this.clientsFile
+      });
+      
       fs.renameSync(tempFile, this.clientsFile);
       
-      logger.info('Saved client data to disk', {
+      // Verify final file
+      const finalStats = fs.statSync(this.clientsFile);
+      logger.info('✅ Client data saved to volume successfully', {
+        clientsFile: this.clientsFile,
         totalClients: this.data.metadata.totalClients,
-        file: this.clientsFile,
-        size: fs.statSync(this.clientsFile).size
+        fileSize: finalStats.size,
+        lastUpdated: this.data.metadata.lastUpdated,
+        volumePath: this.storePath,
+        clientIds: Object.keys(this.data.clients)
       });
+
+      // Final verification - read back and parse the saved file
+      try {
+        const savedContent = fs.readFileSync(this.clientsFile, 'utf8');
+        const savedData = JSON.parse(savedContent);
+        logger.info('🎯 Final verification successful', {
+          savedClientCount: Object.keys(savedData.clients || {}).length,
+          originalClientCount: Object.keys(this.data.clients).length,
+          dataIntegrityCheck: savedData.version === this.data.version
+        });
+      } catch (verifyError) {
+        logger.error('❌ CRITICAL: Final verification failed', {
+          verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError),
+          clientsFile: this.clientsFile
+        });
+        throw new Error('Save verification failed - file may be corrupted');
+      }
+
     } catch (error) {
-      logger.error('Failed to save client data:', error);
-      throw new Error('Failed to persist client data');
+      logger.error('❌ CRITICAL: Failed to save client data to volume', {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        clientsFile: this.clientsFile,
+        tempFile: `${this.clientsFile}.tmp`,
+        storePath: this.storePath,
+        currentClientCount: Object.keys(this.data.clients).length,
+        clientIds: Object.keys(this.data.clients),
+        storePathExists: fs.existsSync(this.storePath),
+        storePathWritable: (() => {
+          try {
+            const testFile = `${this.storePath}/.write-test-${Date.now()}`;
+            fs.writeFileSync(testFile, 'test');
+            fs.unlinkSync(testFile);
+            return true;
+          } catch {
+            return false;
+          }
+        })(),
+        errorType: error instanceof Error ? error.constructor.name : typeof error,
+        processUid: process.getuid?.(),
+        processGid: process.getgid?.()
+      });
+      
+      // Clean up temp file if it exists
+      const tempFile = `${this.clientsFile}.tmp`;
+      if (fs.existsSync(tempFile)) {
+        try {
+          fs.unlinkSync(tempFile);
+          logger.info('🧹 Cleaned up temporary file after error');
+        } catch (cleanupError) {
+          logger.error('❌ Failed to clean up temporary file', {
+            tempFile,
+            cleanupError: cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          });
+        }
+      }
+      
+      throw new Error(`Failed to persist client data to volume: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
