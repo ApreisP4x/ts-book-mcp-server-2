@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
+import { createHash, timingSafeEqual } from 'crypto';
 import { mcpAuthRouter, createOAuthMetadata } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { createLogger } from './utils/logger';
 import { Auth0OAuthServerProvider, Auth0Config } from './auth/auth0-provider';
@@ -247,6 +248,107 @@ class MCPAuthorizationServer {
   }
 
   /**
+   * Admin authentication middleware using HTTP Basic Auth
+   */
+  private adminAuthMiddleware(req: express.Request, res: express.Response, next: express.NextFunction): void {
+    const adminPassword = process.env['ADMIN_PASSWORD'] || 'admin123';
+    const adminUsername = process.env['ADMIN_USERNAME'] || 'admin';
+    
+    logger.info('🔐 Admin authentication attempt', {
+      method: req.method,
+      url: req.url,
+      userAgent: req.get('User-Agent'),
+      hasAuthHeader: !!req.get('Authorization'),
+      remoteAddress: req.ip
+    });
+
+    const authHeader = req.get('Authorization');
+    
+    if (!authHeader || !authHeader.startsWith('Basic ')) {
+      logger.warn('❌ Admin access denied: Missing or invalid Authorization header', {
+        url: req.url,
+        authHeader: authHeader ? 'present but invalid format' : 'missing',
+        remoteAddress: req.ip
+      });
+      
+      res.set('WWW-Authenticate', 'Basic realm="Admin Area"');
+      res.status(401).json({
+        error: 'unauthorized',
+        message: 'Admin authentication required'
+      });
+      return;
+    }
+
+    try {
+      // Parse Basic Auth credentials
+      const base64Credentials = authHeader.substring(6);
+      const credentials = Buffer.from(base64Credentials, 'base64').toString('ascii');
+      const [username, password] = credentials.split(':');
+
+      logger.info('🔍 Validating admin credentials', {
+        url: req.url,
+        providedUsername: username,
+        expectedUsername: adminUsername,
+        hasPassword: !!password,
+        remoteAddress: req.ip
+      });
+
+      // Secure validation using timing-safe comparison
+      const isValidUsername = this.timingSafeEquals(username || '', adminUsername);
+      const isValidPassword = this.timingSafeEquals(password || '', adminPassword);
+
+      if (isValidUsername && isValidPassword) {
+        logger.info('✅ Admin authentication successful', {
+          url: req.url,
+          username: username,
+          remoteAddress: req.ip,
+          timestamp: new Date().toISOString()
+        });
+        next();
+      } else {
+        logger.warn('❌ Admin authentication failed: Invalid credentials', {
+          url: req.url,
+          providedUsername: username,
+          usernameValid: isValidUsername,
+          passwordValid: isValidPassword,
+          remoteAddress: req.ip,
+          timestamp: new Date().toISOString()
+        });
+        
+        res.set('WWW-Authenticate', 'Basic realm="Admin Area"');
+        res.status(401).json({
+          error: 'unauthorized',
+          message: 'Invalid admin credentials'
+        });
+      }
+    } catch (error) {
+      logger.error('❌ Admin authentication error', {
+        error: error instanceof Error ? error.message : String(error),
+        url: req.url,
+        remoteAddress: req.ip
+      });
+      
+      res.set('WWW-Authenticate', 'Basic realm="Admin Area"');
+      res.status(401).json({
+        error: 'unauthorized',
+        message: 'Authentication error'
+      });
+    }
+  }
+
+  /**
+   * Timing-safe string comparison to prevent timing attacks
+   */
+  private timingSafeEquals(a: string, b: string): boolean {
+    // Hash both strings to ensure consistent length
+    const hashA = createHash('sha256').update(a).digest();
+    const hashB = createHash('sha256').update(b).digest();
+    
+    // Use timing-safe comparison
+    return timingSafeEqual(hashA, hashB);
+  }
+
+  /**
    * Setup OAuth routes and endpoints
    */
   private setupRoutes(): void {
@@ -391,6 +493,9 @@ class MCPAuthorizationServer {
         });
       }
     });
+
+    // Apply authentication middleware to all /admin routes
+    this.app.use('/admin', this.adminAuthMiddleware.bind(this));
 
     // Client management endpoints (for admin/debugging)
     this.app.get('/admin/clients', async (_req, res): Promise<void> => {
