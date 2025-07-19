@@ -416,6 +416,11 @@ class MCPAuthorizationServer {
 
     // Debug endpoint to check environment variables
     this.app.get('/admin/debug', (_req, res): void => {
+      const fs = require('fs');
+      const path = require('path');
+      const storePath = process.env['CLIENT_STORE_PATH'] || './data/clients';
+      const clientsFile = path.join(storePath, 'clients.json');
+      
       res.json({
         environment: {
           ENABLE_PERSISTENT_STORAGE: process.env['ENABLE_PERSISTENT_STORAGE'],
@@ -424,12 +429,54 @@ class MCPAuthorizationServer {
         },
         persistence: {
           enabled: this.clientStore.getStats().persistenceEnabled,
-          storePath: process.env['CLIENT_STORE_PATH'] || './data/clients'
+          storePath: storePath
         },
         filesystem: {
-          initialDataExists: require('fs').existsSync(require('path').join(process.cwd(), 'data', 'initial-clients.json'))
+          initialDataExists: fs.existsSync(path.join(process.cwd(), 'data', 'initial-clients.json')),
+          volumeExists: fs.existsSync(storePath),
+          clientsFileExists: fs.existsSync(clientsFile),
+          clientsFileSize: fs.existsSync(clientsFile) ? fs.statSync(clientsFile).size : 0
         }
       });
+    });
+
+    // Volume write test endpoint
+    this.app.get('/admin/volume-test', (_req, res): void => {
+      const fs = require('fs');
+      const path = require('path');
+      const storePath = process.env['CLIENT_STORE_PATH'] || './data/clients';
+      const testFile = path.join(storePath, 'test-write.json');
+      
+      try {
+        // Ensure directory exists
+        if (!fs.existsSync(storePath)) {
+          fs.mkdirSync(storePath, { recursive: true });
+        }
+        
+        // Try to write a test file
+        const testData = { test: true, timestamp: new Date().toISOString() };
+        fs.writeFileSync(testFile, JSON.stringify(testData, null, 2));
+        
+        // Verify we can read it back
+        const readData = JSON.parse(fs.readFileSync(testFile, 'utf8'));
+        
+        // Clean up test file
+        fs.unlinkSync(testFile);
+        
+        res.json({
+          success: true,
+          volumeWritable: true,
+          storePath: storePath,
+          testData: readData
+        });
+      } catch (error) {
+        res.json({
+          success: false,
+          volumeWritable: false,
+          storePath: storePath,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
     });
 
     // Persistence health check endpoint
