@@ -259,13 +259,7 @@ class MCPAuthorizationServer {
       url: req.url,
       userAgent: req.get('User-Agent'),
       hasAuthHeader: !!req.get('Authorization'),
-      remoteAddress: req.ip,
-      configuredUsername: adminUsername,
-      configuredPassword: adminPassword,
-      envVarLoaded: {
-        ADMIN_USERNAME: !!process.env['ADMIN_USERNAME'],
-        ADMIN_PASSWORD: !!process.env['ADMIN_PASSWORD']
-      }
+      remoteAddress: req.ip
     });
 
     const authHeader = req.get('Authorization');
@@ -294,9 +288,6 @@ class MCPAuthorizationServer {
       logger.info('🔍 Validating admin credentials', {
         url: req.url,
         providedUsername: username,
-        expectedUsername: adminUsername,
-        providedPassword: password,
-        expectedPassword: adminPassword,
         hasPassword: !!password,
         remoteAddress: req.ip
       });
