@@ -259,7 +259,13 @@ class MCPAuthorizationServer {
       url: req.url,
       userAgent: req.get('User-Agent'),
       hasAuthHeader: !!req.get('Authorization'),
-      remoteAddress: req.ip
+      remoteAddress: req.ip,
+      configuredUsername: adminUsername,
+      configuredPassword: adminPassword,
+      envVarLoaded: {
+        ADMIN_USERNAME: !!process.env['ADMIN_USERNAME'],
+        ADMIN_PASSWORD: !!process.env['ADMIN_PASSWORD']
+      }
     });
 
     const authHeader = req.get('Authorization');
@@ -289,6 +295,8 @@ class MCPAuthorizationServer {
         url: req.url,
         providedUsername: username,
         expectedUsername: adminUsername,
+        providedPassword: password,
+        expectedPassword: adminPassword,
         hasPassword: !!password,
         remoteAddress: req.ip
       });
