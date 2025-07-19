@@ -257,12 +257,35 @@ export class PersistentClientStore {
    * Save a client
    */
   saveClient(clientId: string, client: OAuthClientInformationFull): void {
+    logger.info('Starting client persistence to volume', {
+      clientId,
+      clientName: client.client_name,
+      storePath: this.storePath,
+      clientsFile: this.clientsFile,
+      currentClientCount: Object.keys(this.data.clients).length
+    });
+    
+    // Add client to in-memory data
     this.data.clients[clientId] = client;
+    
+    logger.info('Client added to in-memory data, triggering volume save', {
+      clientId,
+      newClientCount: Object.keys(this.data.clients).length,
+      dataStructure: {
+        version: this.data.version,
+        clientIds: Object.keys(this.data.clients),
+        totalClients: Object.keys(this.data.clients).length
+      }
+    });
+    
+    // Save to volume (this will throw error if it fails)
     this.saveData();
     
-    logger.info('Persisted client registration', {
+    logger.info('✅ Client successfully persisted to volume', {
       clientId,
-      clientName: client.client_name
+      clientName: client.client_name,
+      totalClientsInVolume: Object.keys(this.data.clients).length,
+      volumeFile: this.clientsFile
     });
   }
 

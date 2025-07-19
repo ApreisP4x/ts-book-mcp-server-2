@@ -120,14 +120,28 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
       // Store the client
       this.clients.set(clientId, clientInformation);
       
-      // Persist to storage if enabled
+      // Persist to storage if enabled - FAIL REGISTRATION IF PERSISTENCE FAILS
+      let persistenceSucceeded = false;
       if (this.persistentStore) {
         try {
           this.persistentStore.saveClient(clientId, clientInformation);
+          persistenceSucceeded = true;
+          
+          logger.info('Client successfully persisted to volume', {
+            clientId,
+            storePath: process.env['CLIENT_STORE_PATH']
+          });
         } catch (error) {
-          logger.error('Failed to persist client registration:', error);
-          // Continue anyway - in-memory storage still works
+          logger.error('CRITICAL: Failed to persist client registration to volume:', error);
+          
+          // Remove from in-memory store since persistence failed
+          this.clients.delete(clientId);
+          
+          // Throw error to fail the registration
+          throw new Error(`Client registration failed: Unable to persist to volume - ${error instanceof Error ? error.message : String(error)}`);
         }
+      } else {
+        logger.warn('Persistent storage disabled - client will be lost on server restart');
       }
       
       logger.info('Successfully registered OAuth client', {
@@ -136,7 +150,8 @@ export class Auth0ClientStore implements OAuthRegisteredClientsStore {
         grantTypes: clientInformation.grant_types,
         registeredScopes: clientInformation.scope,
         scopeCount: allScopes.length,
-        persisted: !!this.persistentStore
+        persisted: persistenceSucceeded,
+        persistentStorageEnabled: !!this.persistentStore
       });
 
       return clientInformation;

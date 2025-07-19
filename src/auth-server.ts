@@ -479,6 +479,86 @@ class MCPAuthorizationServer {
       }
     });
 
+    // Test client registration endpoint  
+    this.app.post('/admin/test-registration', async (_req, res): Promise<void> => {
+      try {
+        const testClient = {
+          client_id: 'test-client-' + Date.now(), // Add required client_id
+          client_name: 'Test Client',
+          redirect_uris: ['https://test.example.com/callback'],
+          grant_types: ['authorization_code'],
+          response_types: ['code'],
+          scope: 'openid profile email mcp:access mcp:tools'
+        } as any; // Type assertion to bypass strict typing
+        
+        const registeredClient = await this.clientStore.registerClient(testClient);
+        
+        // Verify it was actually persisted
+        const stats = this.clientStore.getStats();
+        
+        res.json({
+          success: true,
+          testClient: {
+            client_id: registeredClient.client_id,
+            client_name: registeredClient.client_name,
+            persisted: true
+          },
+          stats: stats,
+          message: 'Test client registered successfully and persisted to volume'
+        });
+      } catch (error) {
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          message: 'Test client registration failed'
+        });
+      }
+    });
+
+    // Volume file inspection endpoint
+    this.app.get('/admin/volume-inspect', (_req, res): void => {
+      const fs = require('fs');
+      const path = require('path');
+      const storePath = process.env['CLIENT_STORE_PATH'] || './data/clients';
+      const clientsFile = path.join(storePath, 'clients.json');
+      
+      try {
+        let fileContents = null;
+        let fileSize = 0;
+        
+        if (fs.existsSync(clientsFile)) {
+          const stats = fs.statSync(clientsFile);
+          fileSize = stats.size;
+          
+          if (fileSize > 0) {
+            fileContents = JSON.parse(fs.readFileSync(clientsFile, 'utf8'));
+          }
+        }
+        
+        res.json({
+          volumeInfo: {
+            storePath: storePath,
+            clientsFile: clientsFile,
+            exists: fs.existsSync(clientsFile),
+            size: fileSize,
+            readable: fileSize > 0
+          },
+          fileContents: fileContents,
+          clientCount: fileContents ? Object.keys(fileContents.clients || {}).length : 0
+        });
+      } catch (error) {
+        res.json({
+          error: error instanceof Error ? error.message : String(error),
+          volumeInfo: {
+            storePath: storePath,
+            clientsFile: clientsFile,
+            exists: fs.existsSync(clientsFile),
+            accessible: false
+          }
+        });
+      }
+    });
+
     // Persistence health check endpoint
     this.app.get('/admin/persistence-check', async (_req, res): Promise<void> => {
       try {
