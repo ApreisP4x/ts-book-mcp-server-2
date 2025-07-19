@@ -5,6 +5,7 @@ import { BookKnowledgeConfig, ToolResponse } from '../types';
 import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { createLogger } from '../utils/logger';
 import { handleThinkAs as handleThinkAsComprehensive, getThinkAsToolDescription } from './think-as';
+import { checkBrainResponse } from '../utils/crocodile-thinking';
 
 const logger = createLogger('SimpleTools');
 
@@ -91,6 +92,40 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
           required: ['step_number', 'total_steps', 'next_step_needed', 'step_type', 'content']
         }
       }] : []),
+      // Crocodile brain response tool (if enabled)
+      ...(config.tools?.['check_brain_response']?.enabled ? [{
+        name: 'check_brain_response',
+        description: 'Analyzes how the primitive \'crocodile brain\' will respond to text/communication. Predicts whether messages will be allowed to PASS, be SIMPLIFIED, or be BLOCKED entirely.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            text: { 
+              type: 'string', 
+              description: 'The text or conversation to analyze for crocodile brain triggers' 
+            },
+            audience: { 
+              type: 'string', 
+              description: 'Target audience description (optional)' 
+            },
+            intent: { 
+              type: 'string', 
+              enum: ['sales', 'teaching', 'problem_solving', 'informational', 'other'],
+              description: 'Intent of the communication (optional)' 
+            },
+            relationship: { 
+              type: 'string', 
+              enum: ['new', 'existing', 'trusted'],
+              description: 'Relationship level with audience (optional)' 
+            },
+            analysis_depth: { 
+              type: 'string', 
+              enum: ['quick', 'standard', 'comprehensive'],
+              description: 'Level of analysis detail' 
+            }
+          },
+          required: ['text']
+        }
+      }] : []),
       // Dynamic workflow tools
       ...config.workflows.map(workflow => ({
         name: workflow.name.toLowerCase().replace(/\s+/g, '_'),
@@ -129,6 +164,8 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
           return await handleSequentialThinking(args, oauthContext);
         case 'think_as':
           return await handleThinkAsComprehensive(args);
+        case 'check_brain_response':
+          return await handleCheckBrainResponse(args, oauthContext);
         default:
           // Check if it's a workflow tool
           const workflow = config.workflows.find(w => 
@@ -308,4 +345,81 @@ Strictly apply the book's methodology using the information provided.`;
       text: JSON.stringify(response, null, 2)
     }]
   };
+}
+
+/**
+ * Handle crocodile brain response analysis
+ */
+async function handleCheckBrainResponse(args: any, oauthContext?: AuthInfo) {
+  try {
+    logger.debug('Executing crocodile brain response analysis', {
+      hasText: !!args.text,
+      textLength: args.text?.length || 0,
+      hasOAuth: !!oauthContext,
+      user: oauthContext?.extra?.['sub'] || oauthContext?.clientId || 'anonymous'
+    });
+
+    // Validate required parameters
+    if (!args.text || typeof args.text !== 'string') {
+      throw new Error('Text parameter is required and must be a string');
+    }
+
+    // Call the crocodile thinking analysis
+    const analysisResult = await checkBrainResponse(
+      args.text,
+      args.audience,
+      args.intent,
+      args.relationship,
+      args.analysis_depth || 'standard'
+    );
+
+    const response: ToolResponse = {
+      success: true,
+      data: {
+        analysis: analysisResult,
+        ...(oauthContext && {
+          user_context: {
+            authenticated: true,
+            user_id: oauthContext.extra?.['sub'] || oauthContext.clientId,
+            clientId: oauthContext.clientId,
+            scopes: oauthContext.scopes,
+          }
+        })
+      },
+      message: `Crocodile brain analysis completed. Response: ${analysisResult.overall_response} (${analysisResult.confidence}% confidence)${oauthContext ? ` for user ${oauthContext.extra?.['email'] || oauthContext.extra?.['sub'] || oauthContext.clientId}` : ''}`
+    };
+
+    logger.debug('Crocodile brain analysis completed successfully', {
+      overall_response: analysisResult.overall_response,
+      confidence: analysisResult.confidence,
+      trigger_counts: {
+        positive: analysisResult.triggers.positive.length,
+        negative: analysisResult.triggers.negative.length,
+        simplification: analysisResult.triggers.simplification.length
+      }
+    });
+
+    return {
+      content: [{
+        type: 'text' as const,
+        text: JSON.stringify(response, null, 2)
+      }]
+    };
+
+  } catch (error) {
+    logger.error('Crocodile brain analysis failed:', error);
+    
+    const errorResponse: ToolResponse = {
+      success: false,
+      data: {},
+      message: `Crocodile brain analysis failed: ${error instanceof Error ? error.message : 'Unknown error'}`
+    };
+
+    return {
+      content: [{
+        type: 'text' as const,
+        text: JSON.stringify(errorResponse, null, 2)
+      }]
+    };
+  }
 }
