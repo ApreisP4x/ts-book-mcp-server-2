@@ -86,11 +86,15 @@ export class PersistentClientStore {
    */
   private loadData(): void {
     if (!fs.existsSync(this.clientsFile)) {
-      logger.info('No existing client data found, creating initial clients');
+      logger.info('No existing client data found, starting with empty store');
+      logger.info('Volume mount path:', { 
+        storePath: this.storePath,
+        clientsFile: this.clientsFile,
+        exists: fs.existsSync(this.storePath)
+      });
       
-      // Create initial clients directly in code
-      this.createInitialClients();
-      this.saveData(); // Persist the initial data
+      // Start with empty store - no pre-populated clients
+      this.saveData(); // Create initial empty file
       return;
     }
 
@@ -120,45 +124,6 @@ export class PersistentClientStore {
     }
   }
 
-  /**
-   * Create initial OAuth clients on first startup
-   */
-  private createInitialClients(): void {
-    const initialClients = {
-      'b417c0cf-3784-4830-b88f-b7a06d3b6cd1': {
-        client_id: 'b417c0cf-3784-4830-b88f-b7a06d3b6cd1',
-        client_secret: 'original-secret-1',
-        client_name: 'claudeai',
-        grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'],
-        scope: 'openid profile email mcp:access mcp:tools',
-        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
-        client_id_issued_at: 1752659050,
-        client_secret_expires_at: 0,
-        token_endpoint_auth_method: 'client_secret_post'
-      },
-      '94e4d77f-bc13-45dc-902b-31c5e2101def': {
-        client_id: '94e4d77f-bc13-45dc-902b-31c5e2101def',
-        client_secret: 'original-secret-2',
-        client_name: 'claudeai',
-        grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'],
-        scope: 'openid profile email mcp:access mcp:tools',
-        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
-        client_id_issued_at: 1752666454,
-        client_secret_expires_at: 0,
-        token_endpoint_auth_method: 'client_secret_post'
-      }
-    };
-
-    this.data.clients = initialClients;
-    this.data.metadata.totalClients = Object.keys(initialClients).length;
-    
-    logger.info('Created initial OAuth clients', {
-      totalClients: this.data.metadata.totalClients,
-      clientIds: Object.keys(initialClients)
-    });
-  }
 
   /**
    * Validate loaded data structure
@@ -206,8 +171,10 @@ export class PersistentClientStore {
       // Atomic rename
       fs.renameSync(tempFile, this.clientsFile);
       
-      logger.debug('Saved client data to disk', {
-        totalClients: this.data.metadata.totalClients
+      logger.info('Saved client data to disk', {
+        totalClients: this.data.metadata.totalClients,
+        file: this.clientsFile,
+        size: fs.statSync(this.clientsFile).size
       });
     } catch (error) {
       logger.error('Failed to save client data:', error);

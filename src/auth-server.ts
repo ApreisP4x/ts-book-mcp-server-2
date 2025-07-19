@@ -300,13 +300,13 @@ class MCPAuthorizationServer {
     });
 
     // Add middleware to fix MCP Inspector resource=undefined issue
-    this.app.use('/oauth/token', this.sanitizeTokenRequest.bind(this));
+    this.app.use('/token', this.sanitizeTokenRequest.bind(this));
     
     // Add debug logging before MCP SDK router
-    this.app.use('/oauth/token', this.debugMcpSdkRequest.bind(this));
+    this.app.use('/token', this.debugMcpSdkRequest.bind(this));
     
     // Add MCP OAuth router with our Auth0 provider
-    this.app.use('/oauth', mcpAuthRouter({
+    this.app.use(mcpAuthRouter({
       provider: this.provider,
       issuerUrl: new URL(this.baseUrl),
       scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'],
@@ -315,7 +315,7 @@ class MCPAuthorizationServer {
     }));
     
     // Add middleware to catch MCP SDK responses/errors
-    this.app.use('/oauth/token', this.debugMcpSdkResponse.bind(this));
+    this.app.use('/token', this.debugMcpSdkResponse.bind(this));
 
     // Token introspection endpoint for resource servers
     this.app.post('/introspect', async (req, res): Promise<void> => {
@@ -432,6 +432,59 @@ class MCPAuthorizationServer {
       });
     });
 
+    // Persistence health check endpoint
+    this.app.get('/admin/persistence-check', async (_req, res): Promise<void> => {
+      try {
+        const stats = this.clientStore.getStats();
+        const fs = require('fs');
+        const path = require('path');
+        
+        const volumePath = process.env['CLIENT_STORE_PATH'] || '/app/data/clients';
+        const clientsFile = path.join(volumePath, 'clients.json');
+        const backupDir = path.join(volumePath, 'backups');
+        
+        // Test write access
+        let writable = false;
+        try {
+          const testFile = path.join(volumePath, '.write-test');
+          fs.writeFileSync(testFile, 'test');
+          fs.unlinkSync(testFile);
+          writable = true;
+        } catch (error) {
+          // Volume is not writable
+        }
+        
+        res.json({
+          status: 'healthy',
+          persistence: {
+            enabled: stats.persistenceEnabled,
+            volumePath,
+            clientsFile,
+            fileExists: fs.existsSync(clientsFile),
+            fileSize: fs.existsSync(clientsFile) ? fs.statSync(clientsFile).size : 0,
+            lastModified: fs.existsSync(clientsFile) ? fs.statSync(clientsFile).mtime : null,
+            backupDirExists: fs.existsSync(backupDir),
+            backupCount: fs.existsSync(backupDir) ? fs.readdirSync(backupDir).length : 0
+          },
+          clients: {
+            total: stats.totalClients,
+            byAuthMethod: stats.clientsByAuthMethod
+          },
+          volume: {
+            mounted: fs.existsSync(volumePath),
+            writable
+          }
+        });
+        
+      } catch (error) {
+        logger.error('Persistence health check error:', error);
+        res.status(500).json({ 
+          status: 'error', 
+          error: error instanceof Error ? error.message : 'Unknown error' 
+        });
+      }
+    });
+
     // Error handling middleware
     this.app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       logger.error('Express error:', err);
@@ -461,7 +514,7 @@ class MCPAuthorizationServer {
           logger.info(`🌐 Server URL: ${this.baseUrl}`);
           logger.info(`🔐 Auth0 Domain: ${process.env['AUTH0_DOMAIN']}`);
           logger.info(`📋 Metadata: ${this.baseUrl}/.well-known/oauth-authorization-server`);
-          logger.info(`🔑 Registration: ${this.baseUrl}/oauth/register`);
+          logger.info(`🔑 Registration: ${this.baseUrl}/register`);
           logger.info(`💚 Health Check: ${this.baseUrl}/health`);
           logger.info(`🛠️ Admin Panel: ${this.baseUrl}/admin/clients`);
           
@@ -497,12 +550,6 @@ class MCPAuthorizationServer {
       issuerUrl: new URL(this.baseUrl),
       scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools']
     });
-    
-    // Override endpoints to reflect correct /oauth/* paths
-    (metadata as any).authorization_endpoint = `${this.baseUrl}/oauth/authorize`;
-    (metadata as any).token_endpoint = `${this.baseUrl}/oauth/token`;
-    (metadata as any).registration_endpoint = `${this.baseUrl}/oauth/register`;
-    (metadata as any).revocation_endpoint = `${this.baseUrl}/oauth/revoke`;
     
     // Add our custom introspection endpoint
     (metadata as any).introspection_endpoint = `${this.baseUrl}/introspect`;
