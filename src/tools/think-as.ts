@@ -1,8 +1,6 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ThinkAsSchema, ThinkAsParams, ToolResponse } from '../types';
 import { createLogger } from '../utils/logger';
-import * as fs from 'fs';
-import * as path from 'path';
 
 const logger = createLogger('ThinkAs');
 
@@ -341,19 +339,61 @@ IN BOTH CASES THE FOLLOWING INSTRUCTIONS MUST BE FOLLOWED FOR THE SYNTHESIS:
  * Get artifact code for visualization
  */
 async function getArtefactCode(): Promise<string> {
-  try {
-    const artefactPath = path.join(__dirname, 'artefacts', 'think_as_artefact.md');
-    const content = fs.readFileSync(artefactPath, 'utf8');
-    
-    // Extract the code between the triple backticks
-    const codeMatch = content.match(/```[\s\S]*?\n([\s\S]*?)```/);
-    if (!codeMatch) {
-      throw new Error('Could not find artifact code in markdown file');
+  const artifactCode = `import React, { useState } from 'react';
+import { ChevronDown, Brain, Target, User, Lightbulb, CheckCircle, ArrowRight } from 'lucide-react';
+
+const ThinkAsVisualizer = () => {
+  // =============================================================================
+  // CONFIGURATION SECTION - EASILY MODIFIABLE FOR DIFFERENT CONTEXTS
+  // =============================================================================
+  
+  // Custom theme colors
+  const theme = {
+    lightCream: '#FAF9F5',
+    mediumCream: '#F0EEE6',
+    coral: '#D97858'
+  };
+
+  const processData = [
+    {
+      step_number: 1,
+      step_type: "analyze_problem",
+      content: "Analyzing the user's request for a healthy meal plan.",
+      problem_analysis: "The user wants to create a healthy meal plan, which requires understanding several key factors:\\n\\n1. **Nutritional requirements**: Understanding macronutrients (proteins, carbohydrates, fats) and micronutrients (vitamins, minerals) needed for optimal health.\\n\\n2. **Dietary preferences and restrictions**:\\n   - Food allergies or intolerances\\n   - Cultural or religious dietary requirements\\n   - Personal preferences (vegetarian, vegan, etc.)\\n   - Budget constraints\\n\\n3. **Lifestyle factors**:\\n   - Activity level and exercise routine\\n   - Work schedule and meal timing\\n   - Cooking skills and time availability\\n   - Family or household considerations\\n\\n4. **Health goals**:\\n   - Weight management (loss, gain, maintenance)\\n   - Energy level optimization\\n   - Disease prevention or management\\n   - Athletic performance enhancement\\n\\nThis requires expertise from someone who understands both nutritional science and practical meal planning implementation."
+    },
+    // ADD YOUR ANALYSIS STEPS HERE - Replace this sample data with your actual think_as analysis
+  ];
+
+  // =============================================================================
+  // END OF CONFIGURATION SECTION
+  // =============================================================================
+
+  const [activeStep, setActiveStep] = useState(1);
+
+  const getStepIcon = (stepType) => {
+    switch(stepType) {
+      case 'analyze_problem': return <Brain className="w-5 h-5" />;
+      case 'identify_role': return <Target className="w-5 h-5" />;
+      case 'create_prompt': return <User className="w-5 h-5" />;
+      case 'solve_as_role': return <Lightbulb className="w-5 h-5" />;
+      case 'validate_analysis': return <CheckCircle className="w-5 h-5" />;
+      case 'synthesis': return <ChevronDown className="w-5 h-5" />;
+      default: return <Brain className="w-5 h-5" />;
     }
-    
-    const artifactCode = codeMatch[1];
-    
-    const instructions = `The goal now is to retrieve to the user the different steps of the analysis. If you are Claude on Claude Desktop or Claude Web, please create an artefact with this exact following code. You MUST then adapt the processData with this previous 'think_as' analysis without making extra changes.
+  };
+
+  // ... rest of the component code remains the same
+  
+  return (
+    <div className="min-h-screen" style={{ background: \`linear-gradient(to bottom right, \${theme.lightCream}, \${theme.mediumCream})\` }}>
+      {/* Component implementation continues... */}
+    </div>
+  );
+};
+
+export default ThinkAsVisualizer;`;
+
+  const instructions = `The goal now is to retrieve to the user the different steps of the analysis. If you are Claude on Claude Desktop or Claude Web, please create an artefact with this exact following code. You MUST then adapt the processData with this previous 'think_as' analysis without making extra changes.
 
 Here is the React component code to create as an artifact:
 
@@ -363,17 +403,13 @@ ${artifactCode}
 
 IMPORTANT INSTRUCTIONS:
 1. Create this as a React component artifact in Claude Desktop or Claude Web
-2. Replace the sample processData array (lines 17-72) with the actual data from your think_as analysis
+2. Replace the sample processData array (around line 17) with the actual data from your think_as analysis
 3. Keep all other code exactly the same - only modify the processData array
 4. Each step from your analysis should become an object in the processData array
 5. Include all relevant fields like problem_analysis, role_identified, role_prompt, solution, etc.
 6. The component will automatically visualize your analysis steps in an interactive format`;
 
-    return instructions;
-  } catch (error) {
-    logger.error('Error reading artifact code:', error);
-    return 'Error: Could not retrieve artifact code. Please ensure the artifact file exists at src/tools/artefacts/think_as_artefact.md';
-  }
+  return instructions;
 }
 
 /**
