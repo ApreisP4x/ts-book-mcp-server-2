@@ -178,6 +178,12 @@ class MCPResourceServer {
           }
 
           try {
+            logger.debug('🔍 Sending token introspection request', {
+              endpoint: introspectionEndpoint,
+              tokenPreview: token.substring(0, 20) + '...',
+              timestamp: new Date().toISOString()
+            });
+
             const response = await fetch(introspectionEndpoint, {
               method: 'POST',
               headers: {
@@ -187,12 +193,30 @@ class MCPResourceServer {
             });
 
             if (!response.ok) {
+              logger.error('❌ Introspection request failed', {
+                status: response.status,
+                statusText: response.statusText,
+                endpoint: introspectionEndpoint
+              });
               throw new Error(`Introspection failed: ${response.statusText}`);
             }
 
             const data = await response.json() as any;
             
+            logger.debug('📋 Introspection response received', {
+              active: data.active,
+              clientId: data.client_id,
+              exp: data.exp,
+              expiresAt: data.exp ? new Date(data.exp * 1000).toISOString() : 'no exp',
+              currentTime: new Date().toISOString(),
+              timeUntilExpiry: data.exp ? data.exp - Math.floor(Date.now() / 1000) : 'no exp'
+            });
+            
             if (!data.active) {
+              logger.warn('⚠️ Token is not active', {
+                reason: 'Token may be expired or invalid',
+                tokenPreview: token.substring(0, 20) + '...'
+              });
               throw new Error('Token is not active');
             }
 

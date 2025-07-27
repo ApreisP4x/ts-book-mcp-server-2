@@ -421,9 +421,22 @@ class MCPAuthorizationServer {
     // Token introspection endpoint for resource servers
     this.app.post('/introspect', async (req, res): Promise<void> => {
       try {
+        logger.info('🔍 Token introspection request received', {
+          method: req.method,
+          url: req.url,
+          remoteAddress: req.ip,
+          userAgent: req.get('User-Agent'),
+          hasToken: !!req.body?.token,
+          timestamp: new Date().toISOString()
+        });
+
         const { token } = req.body;
         
         if (!token) {
+          logger.warn('❌ Introspection failed: Missing token parameter', {
+            body: req.body,
+            headers: req.headers
+          });
           res.status(400).json({
             error: 'invalid_request',
             error_description: 'Token parameter is required'
@@ -431,9 +444,21 @@ class MCPAuthorizationServer {
           return;
         }
 
+        logger.debug('🔑 Attempting to verify token', {
+          tokenLength: token.length,
+          tokenPreview: token.substring(0, 20) + '...'
+        });
+
         // Verify the token using our provider
         const authInfo = await this.provider.verifyAccessToken(token);
         
+        logger.info('✅ Token introspection successful', {
+          clientId: authInfo.clientId,
+          scopes: authInfo.scopes,
+          expiresAt: authInfo.expiresAt ? new Date(authInfo.expiresAt * 1000).toISOString() : 'never',
+          resource: authInfo.resource?.toString()
+        });
+
         // Return introspection response (RFC 7662)
         res.json({
           active: true,
@@ -446,7 +471,16 @@ class MCPAuthorizationServer {
         });
 
       } catch (error) {
-        logger.error('Token introspection error:', error);
+        logger.error('❌ Token introspection error:', {
+          error: error instanceof Error ? {
+            name: error.name,
+            message: error.message,
+            stack: error.stack
+          } : error,
+          errorType: typeof error,
+          errorString: String(error),
+          timestamp: new Date().toISOString()
+        });
         
         // Return inactive token response
         res.json({

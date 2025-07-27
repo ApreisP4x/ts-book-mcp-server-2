@@ -343,22 +343,52 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
    */
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     try {
+      logger.debug('🔍 Starting token verification', {
+        tokenLength: token.length,
+        tokenPreview: token.substring(0, 20) + '...',
+        timestamp: new Date().toISOString()
+      });
+
       // For demo purposes, we'll decode our own tokens
       // In production, verify JWT signature with Auth0 JWKS
       const decoded = jwt.decode(token, { complete: true }) as any;
       
       if (!decoded) {
+        logger.error('❌ Token decode failed: Invalid token format', {
+          token: token.substring(0, 50) + '...',
+          tokenType: typeof token,
+          tokenLength: token.length
+        });
         throw new Error('Invalid token format');
       }
 
       const payload = decoded.payload;
       
+      logger.debug('📋 Token payload decoded', {
+        iss: payload.iss,
+        sub: payload.sub,
+        aud: payload.aud,
+        azp: payload.azp,
+        clientId: payload.client_id,
+        scope: payload.scope,
+        iat: payload.iat,
+        exp: payload.exp,
+        currentTime: Math.floor(Date.now() / 1000),
+        timeUntilExpiry: payload.exp ? payload.exp - Math.floor(Date.now() / 1000) : 'no exp'
+      });
+      
       // Check expiration
-      if (payload.exp && payload.exp < Date.now() / 1000) {
+      const currentTime = Math.floor(Date.now() / 1000);
+      if (payload.exp && payload.exp < currentTime) {
+        logger.error('❌ Token expired', {
+          expiredAt: new Date(payload.exp * 1000).toISOString(),
+          currentTime: new Date(currentTime * 1000).toISOString(),
+          expiredSince: currentTime - payload.exp + ' seconds ago'
+        });
         throw new Error('Token expired');
       }
 
-      return {
+      const authInfo: AuthInfo = {
         token,
         clientId: payload.azp || payload.client_id,
         scopes: payload.scope ? payload.scope.split(' ') : [],
@@ -370,8 +400,27 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
         }
       };
 
+      logger.info('✅ Token verification successful', {
+        clientId: authInfo.clientId,
+        scopes: authInfo.scopes,
+        expiresAt: authInfo.expiresAt ? new Date(authInfo.expiresAt * 1000).toISOString() : 'never',
+        resource: authInfo.resource?.toString()
+      });
+
+      return authInfo;
+
     } catch (error) {
-      logger.error('Token verification error:', error);
+      logger.error('❌ Token verification error:', {
+        error: error instanceof Error ? {
+          name: error.name,
+          message: error.message,
+          stack: error.stack
+        } : error,
+        errorType: typeof error,
+        errorString: String(error),
+        tokenPreview: token.substring(0, 20) + '...',
+        timestamp: new Date().toISOString()
+      });
       throw new Error('Invalid or expired token');
     }
   }
@@ -385,16 +434,30 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     scopes: string[],
     resource?: URL
   ): string {
+    const now = Math.floor(Date.now() / 1000);
+    const expiresIn = 180; // 3 minutes for debugging
+    const exp = now + expiresIn;
+
     const payload = {
       iss: this.auth0Config.issuer,
       sub: `client:${clientId}`,
       aud: resource?.toString() || this.auth0Config.audience,
       azp: clientId,
       scope: scopes.join(' '),
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 3600, // 1 hour
+      iat: now,
+      exp: exp,
       client_id: clientId
     };
+
+    logger.info('🎫 Generating access token', {
+      clientId,
+      scopes,
+      resource: resource?.toString(),
+      issuedAt: new Date(now * 1000).toISOString(),
+      expiresAt: new Date(exp * 1000).toISOString(),
+      expiresIn: `${expiresIn} seconds`,
+      tokenLifetime: '3 minutes'
+    });
 
     // Sign with a demo secret (use Auth0's keys in production)
     return jwt.sign(payload, 'demo-secret', { algorithm: 'HS256' });
