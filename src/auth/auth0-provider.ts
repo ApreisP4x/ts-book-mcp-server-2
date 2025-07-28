@@ -309,7 +309,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
       const tokens: OAuthTokens = {
         access_token: accessToken,
         token_type: 'Bearer',
-        expires_in: 180, // 3 minutes for testing
+        expires_in: 86400, // 24 hours
         scope: scopes.join(' '),
         refresh_token: refreshToken
       };
@@ -454,7 +454,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
       const tokens: OAuthTokens = {
         access_token: newAccessToken,
         token_type: 'Bearer',
-        expires_in: 180, // 3 minutes for testing
+        expires_in: 86400, // 24 hours
         scope: finalScopes.join(' '),
         refresh_token: newRefreshToken
       };
@@ -584,7 +584,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     resource?: URL
   ): string {
     const now = Math.floor(Date.now() / 1000);
-    const expiresIn = 180; // 3 minutes for testing
+    const expiresIn = 86400; // 24 hours
     const exp = now + expiresIn;
 
     const payload = {
@@ -605,7 +605,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
       issuedAt: new Date(now * 1000).toISOString(),
       expiresAt: new Date(exp * 1000).toISOString(),
       expiresIn: `${expiresIn} seconds`,
-      tokenLifetime: '3 minutes'
+      tokenLifetime: '24 hours'
     });
 
     // Sign with a demo secret (use Auth0's keys in production)
