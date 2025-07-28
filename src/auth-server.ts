@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
+import path from 'path';
 import { createHash, timingSafeEqual } from 'crypto';
 import { mcpAuthRouter, createOAuthMetadata } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { createLogger } from './utils/logger';
@@ -351,6 +352,31 @@ class MCPAuthorizationServer {
    * Setup OAuth routes and endpoints
    */
   private setupRoutes(): void {
+    // Serve static files from public directory
+    this.app.use('/public', express.static('public'));
+    
+    // Favicon routes
+    this.app.get('/favicon.ico', (_req, res) => {
+      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon.ico'));
+    });
+    
+    // Additional favicon formats
+    this.app.get('/favicon-16x16.png', (_req, res) => {
+      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon-16x16.png'));
+    });
+    
+    this.app.get('/favicon-32x32.png', (_req, res) => {
+      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon-32x32.png'));
+    });
+    
+    this.app.get('/apple-touch-icon.png', (_req, res) => {
+      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'apple-touch-icon.png'));
+    });
+    
+    this.app.get('/site.webmanifest', (_req, res) => {
+      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'site.webmanifest'));
+    });
+
     // Health check endpoint
     this.app.get('/health', (_req, res) => {
       res.json({
