@@ -12,6 +12,7 @@ import {
 import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import { createLogger } from '../utils/logger';
+import { PersistentClientStore } from './persistent-client-store';
 
 const logger = createLogger('Auth0OAuth');
 
@@ -31,6 +32,16 @@ export interface AuthorizationCode {
   expiresAt: number;
 }
 
+export interface StoredRefreshToken {
+  token: string;
+  clientId: string;
+  scopes: string[];
+  resource?: string;
+  issuedAt: number;
+  expiresAt: number;
+  rotationCount: number;
+}
+
 /**
  * Auth0-compatible OAuth Server Provider for MCP
  * Implements 2025 MCP OAuth specification with PKCE and Resource Indicators
@@ -39,6 +50,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
   private auth0Config: Auth0Config;
   // private jwksClient: jwksClient.JwksClient; // For future JWT verification
   private authorizationCodes: Map<string, AuthorizationCode> = new Map();
+  private refreshTokens: Map<string, StoredRefreshToken> = new Map();
   private baseUrl: string;
   
   public clientsStore: OAuthRegisteredClientsStore;
@@ -54,6 +66,11 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     this.auth0Config = auth0Config;
     this.clientsStore = clientsStore;
     this.baseUrl = baseUrl;
+    
+    // Load refresh tokens from persistent storage if the clientsStore has persistence
+    if (clientsStore instanceof PersistentClientStore) {
+      this.loadRefreshTokensFromPersistence(clientsStore);
+    }
     
     // TODO: Initialize JWKS client for production JWT verification
     // this.jwksClient = jwksClient({
@@ -273,19 +290,28 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
         resource: resource?.toString() || codeData.params.resource?.toString()
       });
 
-      // For demo purposes, generate our own access token
-      // In production, you might exchange with Auth0's token endpoint
+      // Generate both access and refresh tokens
+      const scopes = codeData.params.scopes || ['mcp:access'];
+      const targetResource = resource || codeData.params.resource;
+      
       const accessToken = this.generateAccessToken(
         client.client_id,
-        codeData.params.scopes || ['mcp:access'],
-        resource || codeData.params.resource
+        scopes,
+        targetResource
+      );
+
+      const refreshToken = this.generateRefreshToken(
+        client.client_id,
+        scopes,
+        targetResource?.toString()
       );
 
       const tokens: OAuthTokens = {
         access_token: accessToken,
         token_type: 'Bearer',
-        expires_in: 3600,
-        scope: (codeData.params.scopes || []).join(' ')
+        expires_in: 86400, // 24 hours
+        scope: scopes.join(' '),
+        refresh_token: refreshToken
       };
 
       logger.info('🎉 Successfully exchanged authorization code for tokens', {
@@ -326,16 +352,139 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
   }
 
   /**
-   * Exchanges refresh token for new access token
+   * Exchanges refresh token for new access token with mandatory rotation
    */
   async exchangeRefreshToken(
-    _client: OAuthClientInformationFull,
-    _refreshToken: string,
-    _scopes?: string[],
-    _resource?: URL
+    client: OAuthClientInformationFull,
+    refreshToken: string,
+    scopes?: string[],
+    resource?: URL
   ): Promise<OAuthTokens> {
-    // For demo purposes - in production, implement proper refresh token handling
-    throw new Error('Refresh tokens not implemented in demo');
+    try {
+      logger.info('🔄 Starting refresh token exchange', {
+        clientId: client.client_id,
+        clientName: client.client_name,
+        refreshTokenPreview: refreshToken.substring(0, 8) + '...',
+        requestedScopes: scopes,
+        requestedResource: resource?.toString(),
+        timestamp: new Date().toISOString()
+      });
+
+      // Get stored refresh token data
+      const tokenData = this.refreshTokens.get(refreshToken);
+      if (!tokenData) {
+        logger.error('❌ Refresh token not found', {
+          tokenPreview: refreshToken.substring(0, 8) + '...',
+          clientId: client.client_id,
+          availableTokens: this.refreshTokens.size
+        });
+        throw new Error('Invalid refresh token');
+      }
+
+      // Verify client binding
+      if (tokenData.clientId !== client.client_id) {
+        logger.error('❌ Refresh token client mismatch', {
+          tokenClient: tokenData.clientId,
+          requestClient: client.client_id,
+          tokenPreview: refreshToken.substring(0, 8) + '...'
+        });
+        throw new Error('Refresh token not issued to this client');
+      }
+
+      // Check expiration
+      const currentTime = Math.floor(Date.now() / 1000);
+      if (currentTime > tokenData.expiresAt) {
+        logger.error('❌ Refresh token expired', {
+          expiredAt: new Date(tokenData.expiresAt * 1000).toISOString(),
+          currentTime: new Date(currentTime * 1000).toISOString(),
+          expiredSince: currentTime - tokenData.expiresAt + ' seconds ago',
+          tokenPreview: refreshToken.substring(0, 8) + '...'
+        });
+        // Remove expired token
+        this.refreshTokens.delete(refreshToken);
+        this.removeRefreshTokenFromPersistence(refreshToken);
+        throw new Error('Refresh token expired');
+      }
+
+      // Use original scopes if none specified (or validate requested scopes are subset)
+      const finalScopes = scopes || tokenData.scopes;
+      const finalResource = resource?.toString() || tokenData.resource;
+
+      // Validate requested scopes are subset of original granted scopes
+      if (scopes) {
+        const invalidScopes = scopes.filter(scope => !tokenData.scopes.includes(scope));
+        if (invalidScopes.length > 0) {
+          logger.error('❌ Invalid scope requested', {
+            requestedScopes: scopes,
+            grantedScopes: tokenData.scopes,
+            invalidScopes,
+            clientId: client.client_id
+          });
+          throw new Error('Requested scopes exceed granted scopes');
+        }
+      }
+
+      // MANDATORY ROTATION: Remove old refresh token before generating new one
+      this.refreshTokens.delete(refreshToken);
+      this.removeRefreshTokenFromPersistence(refreshToken);
+
+      logger.info('✅ Refresh token validated, generating new tokens', {
+        clientId: client.client_id,
+        originalScopes: tokenData.scopes,
+        finalScopes,
+        finalResource,
+        rotationCount: tokenData.rotationCount + 1
+      });
+
+      // Generate new access token
+      const newAccessToken = this.generateAccessToken(
+        client.client_id,
+        finalScopes,
+        finalResource ? new URL(finalResource) : undefined
+      );
+
+      // Generate new refresh token (with incremented rotation count)
+      const newRefreshToken = this.generateRotatedRefreshToken(
+        client.client_id,
+        finalScopes,
+        finalResource,
+        tokenData.rotationCount + 1
+      );
+
+      const tokens: OAuthTokens = {
+        access_token: newAccessToken,
+        token_type: 'Bearer',
+        expires_in: 86400, // 24 hours
+        scope: finalScopes.join(' '),
+        refresh_token: newRefreshToken
+      };
+
+      logger.info('🎉 Successfully exchanged refresh token', {
+        clientId: client.client_id,
+        tokenType: tokens.token_type,
+        expiresIn: tokens.expires_in,
+        scope: tokens.scope,
+        rotationCount: tokenData.rotationCount + 1,
+        newAccessTokenPreview: newAccessToken.substring(0, 20) + '...',
+        newRefreshTokenPreview: newRefreshToken.substring(0, 8) + '...'
+      });
+
+      return tokens;
+
+    } catch (error) {
+      logger.error('❌ Refresh token exchange failed', {
+        error: error instanceof Error ? {
+          name: error.name,
+          message: error.message,
+          stack: error.stack
+        } : error,
+        clientId: client.client_id,
+        refreshTokenPreview: refreshToken.substring(0, 8) + '...',
+        timestamp: new Date().toISOString()
+      });
+
+      throw new Error(`Refresh token exchange failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
@@ -464,6 +613,94 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
   }
 
   /**
+   * Generate and store a refresh token
+   */
+  private generateRefreshToken(
+    clientId: string,
+    scopes: string[],
+    resource?: string
+  ): string {
+    const now = Math.floor(Date.now() / 1000);
+    const refreshTokenLifetime = 2592000; // 30 days
+    const token = randomUUID();
+
+    const refreshTokenData: StoredRefreshToken = {
+      token,
+      clientId,
+      scopes,
+      issuedAt: now,
+      expiresAt: now + refreshTokenLifetime,
+      rotationCount: 0
+    };
+
+    // Add resource if provided
+    if (resource) {
+      refreshTokenData.resource = resource;
+    }
+
+    // Store refresh token in memory and persistence
+    this.refreshTokens.set(token, refreshTokenData);
+    this.persistRefreshToken(token, refreshTokenData);
+
+    logger.info('🔄 Generated refresh token', {
+      clientId,
+      scopes,
+      resource,
+      tokenPreview: token.substring(0, 8) + '...',
+      issuedAt: new Date(now * 1000).toISOString(),
+      expiresAt: new Date(refreshTokenData.expiresAt * 1000).toISOString(),
+      lifetime: '30 days'
+    });
+
+    return token;
+  }
+
+  /**
+   * Generate a rotated refresh token (for token rotation)
+   */
+  private generateRotatedRefreshToken(
+    clientId: string,
+    scopes: string[],
+    resource?: string,
+    rotationCount: number = 0
+  ): string {
+    const now = Math.floor(Date.now() / 1000);
+    const refreshTokenLifetime = 2592000; // 30 days
+    const token = randomUUID();
+
+    const refreshTokenData: StoredRefreshToken = {
+      token,
+      clientId,
+      scopes,
+      issuedAt: now,
+      expiresAt: now + refreshTokenLifetime,
+      rotationCount
+    };
+
+    // Add resource if provided
+    if (resource) {
+      refreshTokenData.resource = resource;
+    }
+
+    // Store refresh token in memory and persistence
+    this.refreshTokens.set(token, refreshTokenData);
+    this.persistRefreshToken(token, refreshTokenData);
+
+    logger.info('🔄 Generated rotated refresh token', {
+      clientId,
+      scopes,
+      resource,
+      rotationCount,
+      tokenPreview: token.substring(0, 8) + '...',
+      issuedAt: new Date(now * 1000).toISOString(),
+      expiresAt: new Date(refreshTokenData.expiresAt * 1000).toISOString(),
+      lifetime: '30 days'
+    });
+
+    return token;
+  }
+
+  /**
    * Handle Auth0 callback and redirect back to client
    */
   async handleAuth0Callback(
@@ -504,6 +741,66 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
         error: 'invalid_request',
         error_description: 'Invalid callback parameters'
       });
+    }
+  }
+
+  // ===== REFRESH TOKEN PERSISTENCE METHODS =====
+
+  /**
+   * Load refresh tokens from persistent storage
+   */
+  private loadRefreshTokensFromPersistence(persistentStore: PersistentClientStore): void {
+    try {
+      // Clean expired tokens first
+      persistentStore.cleanExpiredRefreshTokens();
+      
+      // Load all non-expired tokens into memory
+      const allTokens = Object.entries(persistentStore['refreshTokenData']?.refreshTokens || {});
+      for (const [token, data] of allTokens) {
+        this.refreshTokens.set(token, data);
+      }
+
+      logger.info('🔄 Loaded refresh tokens from persistent storage', {
+        totalTokens: this.refreshTokens.size,
+        source: 'persistent_volume'
+      });
+    } catch (error) {
+      logger.error('❌ Failed to load refresh tokens from persistence', error);
+    }
+  }
+
+  /**
+   * Persist a refresh token to storage
+   */
+  private persistRefreshToken(token: string, tokenData: StoredRefreshToken): void {
+    try {
+      if (this.clientsStore instanceof PersistentClientStore) {
+        this.clientsStore.saveRefreshToken(token, tokenData);
+      }
+    } catch (error) {
+      logger.error('❌ Failed to persist refresh token', {
+        error: error instanceof Error ? error.message : String(error),
+        tokenPreview: token.substring(0, 8) + '...',
+        clientId: tokenData.clientId
+      });
+      // Don't throw - persistence failure shouldn't break token generation
+    }
+  }
+
+  /**
+   * Remove a refresh token from persistence
+   */
+  private removeRefreshTokenFromPersistence(token: string): void {
+    try {
+      if (this.clientsStore instanceof PersistentClientStore) {
+        this.clientsStore.deleteRefreshToken(token);
+      }
+    } catch (error) {
+      logger.error('❌ Failed to remove refresh token from persistence', {
+        error: error instanceof Error ? error.message : String(error),
+        tokenPreview: token.substring(0, 8) + '...'
+      });
+      // Don't throw - persistence failure shouldn't break token rotation
     }
   }
 }

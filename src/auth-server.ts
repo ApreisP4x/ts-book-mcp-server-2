@@ -816,6 +816,9 @@ class MCPAuthorizationServer {
       scopesSupported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools']
     });
     
+    // Add OAuth 2.1 refresh token support
+    (metadata as any).grant_types_supported = ['authorization_code', 'refresh_token'];
+    
     // Add our custom introspection endpoint
     (metadata as any).introspection_endpoint = `${this.baseUrl}/introspect`;
     (metadata as any).debug_enhanced = true;
