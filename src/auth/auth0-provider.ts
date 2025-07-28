@@ -621,7 +621,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     resource?: string
   ): string {
     const now = Math.floor(Date.now() / 1000);
-    const refreshTokenLifetime = 2592000; // 30 days
+    const refreshTokenLifetime = 7776000; // 90 days
     const token = randomUUID();
 
     const refreshTokenData: StoredRefreshToken = {
@@ -649,7 +649,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
       tokenPreview: token.substring(0, 8) + '...',
       issuedAt: new Date(now * 1000).toISOString(),
       expiresAt: new Date(refreshTokenData.expiresAt * 1000).toISOString(),
-      lifetime: '30 days'
+      lifetime: '90 days'
     });
 
     return token;
@@ -665,7 +665,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
     rotationCount: number = 0
   ): string {
     const now = Math.floor(Date.now() / 1000);
-    const refreshTokenLifetime = 2592000; // 30 days
+    const refreshTokenLifetime = 7776000; // 90 days
     const token = randomUUID();
 
     const refreshTokenData: StoredRefreshToken = {
@@ -694,7 +694,7 @@ export class Auth0OAuthServerProvider implements OAuthServerProvider {
       tokenPreview: token.substring(0, 8) + '...',
       issuedAt: new Date(now * 1000).toISOString(),
       expiresAt: new Date(refreshTokenData.expiresAt * 1000).toISOString(),
-      lifetime: '30 days'
+      lifetime: '90 days'
     });
 
     return token;
