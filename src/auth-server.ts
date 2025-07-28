@@ -355,26 +355,65 @@ class MCPAuthorizationServer {
     // Serve static files from public directory
     this.app.use('/public', express.static('public'));
     
-    // Favicon routes
-    this.app.get('/favicon.ico', (_req, res) => {
-      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon.ico'));
+    // Favicon routes (with error handling)
+    this.app.get('/favicon.ico', (req, res) => {
+      logger.info('🔍 Favicon request received', { url: req.url, method: req.method });
+      const faviconPath = path.join(process.cwd(), 'public', 'favicon_io', 'favicon.ico');
+      logger.info('📁 Serving favicon from:', { path: faviconPath });
+      
+      res.sendFile(faviconPath, (err) => {
+        if (err) {
+          logger.error('❌ Error serving favicon:', err);
+          res.status(404).send('Favicon not found');
+        } else {
+          logger.info('✅ Favicon served successfully');
+        }
+      });
     });
     
     // Additional favicon formats
     this.app.get('/favicon-16x16.png', (_req, res) => {
-      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon-16x16.png'));
+      logger.info('🔍 Favicon-16x16 request received');
+      const faviconPath = path.join(process.cwd(), 'public', 'favicon_io', 'favicon-16x16.png');
+      res.sendFile(faviconPath, (err) => {
+        if (err) {
+          logger.error('❌ Error serving favicon-16x16:', err);
+          res.status(404).send('Favicon not found');
+        }
+      });
     });
     
     this.app.get('/favicon-32x32.png', (_req, res) => {
-      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'favicon-32x32.png'));
+      logger.info('🔍 Favicon-32x32 request received');
+      const faviconPath = path.join(process.cwd(), 'public', 'favicon_io', 'favicon-32x32.png');
+      res.sendFile(faviconPath, (err) => {
+        if (err) {
+          logger.error('❌ Error serving favicon-32x32:', err);
+          res.status(404).send('Favicon not found');
+        }
+      });
     });
     
     this.app.get('/apple-touch-icon.png', (_req, res) => {
-      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'apple-touch-icon.png'));
+      logger.info('🔍 Apple touch icon request received');
+      const iconPath = path.join(process.cwd(), 'public', 'favicon_io', 'apple-touch-icon.png');
+      res.sendFile(iconPath, (err) => {
+        if (err) {
+          logger.error('❌ Error serving apple-touch-icon:', err);
+          res.status(404).send('Icon not found');
+        }
+      });
     });
     
     this.app.get('/site.webmanifest', (_req, res) => {
-      res.sendFile(path.join(process.cwd(), 'public', 'favicon_io', 'site.webmanifest'));
+      logger.info('🔍 Web manifest request received');
+      const manifestPath = path.join(process.cwd(), 'public', 'favicon_io', 'site.webmanifest');
+      res.sendFile(manifestPath, (err) => {
+        if (err) {
+          logger.error('❌ Error serving web manifest:', err);
+          res.status(404).send('Manifest not found');
+        }
+      });
     });
 
     // Health check endpoint
