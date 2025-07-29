@@ -30,8 +30,8 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
   // Register list tools handler
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const tools = [
-      // Core tools
-      getBookInfoToolDefinition(),
+      // Core tools (configurable)
+      ...(config.tools?.['get_book_info']?.enabled !== false ? [getBookInfoToolDefinition()] : []),
       getListWorkflowsToolDefinition(),
       
       // Thinking tools (if enabled)
@@ -64,6 +64,9 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
     try {
       switch (name) {
         case 'get_book_info':
+          if (config.tools?.['get_book_info']?.enabled === false) {
+            throw new Error('Tool get_book_info is disabled');
+          }
           return await handleGetBookInfo(config, oauthContext);
         case 'list_workflows':
           return await handleListWorkflows(config, oauthContext);

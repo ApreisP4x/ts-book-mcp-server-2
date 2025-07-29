@@ -444,6 +444,10 @@ workflows:
       </TONE>
 
 tools:
+  get_book_info:
+    enabled: false
+    config: {}
+  
   sequential_thinking:
     enabled: true
     config: {}
