@@ -19,7 +19,7 @@ import { BookKnowledgeConfig, ServerConfig } from './types/index';
 import path from 'path';
 import { YamlUtils } from './utils/yaml';
 import { createLogger } from './utils/logger';
-import { registerAllTools } from './tools/simple-tools';
+import { registerAllTools } from './tools';
 
 // Load environment variables
 dotenv.config();

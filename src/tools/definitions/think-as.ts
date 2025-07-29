@@ -1,6 +1,6 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { ThinkAsSchema, ThinkAsParams, ToolResponse } from '../types';
-import { createLogger } from '../utils/logger';
+import { ThinkAsSchema, ThinkAsParams, ToolResponse } from '../../types';
+import { createLogger } from '../../utils/logger';
 
 const logger = createLogger('ThinkAs');
 
@@ -38,7 +38,7 @@ interface ThinkAsResponseData {
 export function setupThinkAsTool(_server: Server): void {
   logger.info('Setting up comprehensive think-as tool');
   
-  // Note: Tool registration is handled in simple-tools.ts
+  // Note: Tool registration is handled in register-tools.ts
   // This function provides the handler logic
 }
 
@@ -893,6 +893,40 @@ const ThinkAsVisualizer = () => {
 };
 
 export default ThinkAsVisualizer;`;
+}
+
+/**
+ * Get the tool definition for think_as
+ */
+export function getThinkAsToolDefinition() {
+  return {
+    name: 'think_as',
+    description: getThinkAsToolDescription(),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        step_number: { type: 'integer', minimum: 1, description: 'Current step number' },
+        total_steps: { type: 'integer', minimum: 1, description: 'Estimated total steps needed' },
+        next_step_needed: { type: 'boolean', description: 'Whether another step is needed' },
+        step_type: {
+          type: 'string',
+          enum: ['analyze_problem', 'identify_role', 'create_prompt', 'solve_as_role', 'validate_analysis', 'get_artefact'],
+          description: 'Type of step in the think-as process'
+        },
+        content: { type: 'string', description: 'The main content for this step' },
+        role_identified: { type: 'string', description: 'The role/expert identified for this problem' },
+        role_prompt: { type: 'string', description: 'The detailed prompt for the identified role' },
+        problem_analysis: { type: 'string', description: 'Analysis of the problem' },
+        solution: { type: 'string', description: 'Final solution from the role\'s perspective' },
+        new_perspective_relevant: { type: 'boolean', description: 'Whether another expert perspective would be valuable' },
+        is_revision: { type: 'boolean', description: 'Whether this revises previous step' },
+        revises_step: { type: 'integer', minimum: 1, description: 'Which step is being reconsidered' },
+        branch_from_step: { type: 'integer', minimum: 1, description: 'Branching point' },
+        branch_id: { type: 'string', description: 'Branch identifier' }
+      },
+      required: ['step_number', 'total_steps', 'next_step_needed', 'step_type', 'content']
+    }
+  };
 }
 
 /**
