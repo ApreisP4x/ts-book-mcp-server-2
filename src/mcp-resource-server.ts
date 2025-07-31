@@ -20,6 +20,8 @@ import path from 'path';
 import { YamlUtils } from './utils/yaml';
 import { createLogger } from './utils/logger';
 import { registerAllTools } from './tools';
+import jwt from 'jsonwebtoken';
+import jwksClient from 'jwks-rsa';
 
 // Load environment variables
 dotenv.config();
@@ -135,28 +137,45 @@ class MCPResourceServer {
   }
 
   /**
-   * Setup OAuth authentication middleware
+   * Setup Auth0 OAuth authentication middleware
    */
   private async setupOAuth(): Promise<void> {
-    const authServerUrl = process.env['AUTH_SERVER_URL'] || 'http://localhost:3001';
+    const auth0Domain = process.env['AUTH0_DOMAIN'];
+    const auth0Audience = process.env['AUTH0_AUDIENCE'];
     const mcpServerUrl = process.env['MCP_SERVER_URL'] || `http://localhost:${this.serverConfig.port}/mcp`;
     
+    if (!auth0Domain || !auth0Audience) {
+      throw new Error('AUTH0_DOMAIN and AUTH0_AUDIENCE environment variables are required');
+    }
+    
     try {
-      // Fetch OAuth metadata from authorization server
-      logger.info('Fetching OAuth metadata from authorization server...');
-      const metadataResponse = await fetch(`${authServerUrl}/.well-known/oauth-authorization-server`);
+      logger.info('Setting up Auth0 OAuth authentication...', {
+        domain: auth0Domain,
+        audience: auth0Audience
+      });
+
+      // Create Auth0 OAuth metadata
+      const oauthMetadata: OAuthMetadata = {
+        issuer: `https://${auth0Domain}/`,
+        authorization_endpoint: `https://${auth0Domain}/authorize`,
+        token_endpoint: `https://${auth0Domain}/oauth/token`,
+        userinfo_endpoint: `https://${auth0Domain}/userinfo`,
+        ['jwks_uri']: `https://${auth0Domain}/.well-known/jwks.json`,
+        scopes_supported: ['openid', 'profile', 'email', 'mcp:access', 'mcp:tools'],
+        response_types_supported: ['code'],
+        response_modes_supported: ['query'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        subject_types_supported: ['public'],
+        id_token_signing_alg_values_supported: ['RS256'],
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+        code_challenge_methods_supported: ['S256']
+      };
       
-      if (!metadataResponse.ok) {
-        throw new Error(`Failed to fetch OAuth metadata: ${metadataResponse.statusText}`);
-      }
-      
-      const oauthMetadata = await metadataResponse.json() as OAuthMetadata;
-      
-      logger.info('OAuth metadata retrieved', {
+      logger.info('Auth0 OAuth metadata configured', {
         issuer: oauthMetadata.issuer,
         authorizationEndpoint: oauthMetadata.authorization_endpoint,
         tokenEndpoint: oauthMetadata.token_endpoint,
-        introspectionEndpoint: (oauthMetadata as any).introspection_endpoint
+        jwksUri: oauthMetadata['jwks_uri']
       });
 
       // Add OAuth metadata routes to advertise our protected resource
@@ -168,80 +187,100 @@ class MCPResourceServer {
         serviceDocumentationUrl: new URL('/', `http://localhost:${this.serverConfig.port}`)
       }));
 
-      // Create token verifier for introspection
+      // Initialize JWKS client for Auth0 JWT verification
+      const jwksClientInstance = jwksClient({
+        jwksUri: `https://${auth0Domain}/.well-known/jwks.json`,
+        requestHeaders: {},
+        timeout: 30000,
+        cache: true,
+        rateLimit: true,
+        jwksRequestsPerMinute: 5
+      });
+
+      // Create token verifier for Auth0 JWT verification
       const tokenVerifier: OAuthTokenVerifier = {
         async verifyAccessToken(token: string): Promise<AuthInfo> {
-          const introspectionEndpoint = (oauthMetadata as any).introspection_endpoint;
-          
-          if (!introspectionEndpoint) {
-            throw new Error('No introspection endpoint available');
-          }
-
           try {
-            logger.debug('🔍 Sending token introspection request', {
-              endpoint: introspectionEndpoint,
+            logger.debug('🔍 Starting Auth0 JWT verification', {
               tokenPreview: token.substring(0, 20) + '...',
               timestamp: new Date().toISOString()
             });
 
-            const response = await fetch(introspectionEndpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-              },
-              body: new URLSearchParams({ token }).toString()
-            });
-
-            if (!response.ok) {
-              logger.error('❌ Introspection request failed', {
-                status: response.status,
-                statusText: response.statusText,
-                endpoint: introspectionEndpoint
-              });
-              throw new Error(`Introspection failed: ${response.statusText}`);
+            // Decode the JWT header to get the kid (key ID)
+            const decoded = jwt.decode(token, { complete: true }) as any;
+            
+            if (!decoded || !decoded.header || !decoded.header.kid) {
+              logger.error('❌ Invalid JWT: Missing header or kid');
+              throw new Error('Invalid JWT format');
             }
 
-            const data = await response.json() as any;
+            // Get the signing key from Auth0 JWKS
+            const key = await jwksClientInstance.getSigningKey(decoded.header.kid);
+            const signingKey = key.getPublicKey();
+
+            // Verify the JWT signature and decode payload
+            const payload = jwt.verify(token, signingKey, {
+              audience: auth0Audience,
+              issuer: `https://${auth0Domain}/`,
+              algorithms: ['RS256']
+            }) as any;
             
-            logger.debug('📋 Introspection response received', {
-              active: data.active,
-              clientId: data.client_id,
-              exp: data.exp,
-              expiresAt: data.exp ? new Date(data.exp * 1000).toISOString() : 'no exp',
+            logger.debug('📋 Auth0 JWT verified successfully', {
+              sub: payload.sub,
+              aud: payload.aud,
+              azp: payload.azp,
+              scope: payload.scope,
+              exp: payload.exp,
+              expiresAt: payload.exp ? new Date(payload.exp * 1000).toISOString() : 'no exp',
               currentTime: new Date().toISOString(),
-              timeUntilExpiry: data.exp ? data.exp - Math.floor(Date.now() / 1000) : 'no exp'
+              timeUntilExpiry: payload.exp ? payload.exp - Math.floor(Date.now() / 1000) : 'no exp'
             });
-            
-            if (!data.active) {
-              logger.warn('⚠️ Token is not active', {
-                reason: 'Token may be expired or invalid',
-                tokenPreview: token.substring(0, 20) + '...'
-              });
-              throw new Error('Token is not active');
-            }
 
-            // Convert introspection response to AuthInfo
+            // Convert JWT payload to AuthInfo
             const authInfo: AuthInfo = {
               token,
-              clientId: data.client_id,
-              scopes: data.scope ? data.scope.split(' ') : [],
-              expiresAt: data.exp,
+              clientId: payload.azp || payload.client_id || payload.sub,
+              scopes: payload.scope ? payload.scope.split(' ') : [],
+              expiresAt: payload.exp,
               extra: {
-                sub: data.sub,
-                token_type: data.token_type
+                sub: payload.sub,
+                auth0_user_id: payload.sub,
+                email: payload.email,
+                email_verified: payload.email_verified,
+                name: payload.name,
+                picture: payload.picture
               }
             };
             
             // Add resource if present
-            if (data.aud) {
-              (authInfo as any).resource = new URL(data.aud);
+            if (payload.aud && typeof payload.aud === 'string') {
+              try {
+                (authInfo as any).resource = new URL(payload.aud);
+              } catch {
+                // If audience is not a valid URL, skip setting resource
+              }
             }
-            
+
+            logger.info('✅ Auth0 JWT verification successful', {
+              clientId: authInfo.clientId,
+              scopes: authInfo.scopes,
+              expiresAt: authInfo.expiresAt ? new Date(authInfo.expiresAt * 1000).toISOString() : 'never',
+              resource: authInfo.resource?.toString(),
+              auth0UserId: authInfo.extra?.['auth0_user_id']
+            });
+
             return authInfo;
 
           } catch (error) {
-            logger.error('Token introspection error:', error);
-            throw new Error('Invalid or expired token');
+            logger.error('❌ Auth0 JWT verification error:', {
+              error: error instanceof Error ? {
+                name: error.name,
+                message: error.message,
+                stack: error.stack
+              } : error,
+              tokenPreview: token.substring(0, 20) + '...'
+            });
+            throw new Error('Invalid or expired Auth0 token');
           }
         }
       };
@@ -253,10 +292,10 @@ class MCPResourceServer {
         resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(new URL(mcpServerUrl))
       });
 
-      logger.info('OAuth authentication middleware configured successfully');
+      logger.info('Auth0 OAuth authentication middleware configured successfully');
 
     } catch (error) {
-      logger.error('Failed to setup OAuth:', error);
+      logger.error('Failed to setup Auth0 OAuth:', error);
       throw error;
     }
   }

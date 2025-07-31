@@ -26,3 +26,6 @@ SUPPORTED_SCOPES = "openid,profile,email,mcp:access,mcp:tools"
 RATE_LIMIT_POINTS = "200"
 RATE_LIMIT_DURATION = "60"
 RATE_LIMIT_BLOCK_DURATION = "60"
+# Auth0 Configuration (set these in Railway dashboard)
+# AUTH0_DOMAIN = "your-domain.auth0.com"
+# AUTH0_AUDIENCE = "your-api-identifier"

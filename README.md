@@ -295,8 +295,113 @@ npm run lint:fix
 
 - `CONFIG_PATH`: Path to the book configuration YAML file (default: `books/structure.yaml`)
 - `NODE_ENV`: Environment mode (`development` or `production`)
+- `AUTH0_DOMAIN`: Your Auth0 domain (e.g., `your-domain.auth0.com`)
+- `AUTH0_AUDIENCE`: Auth0 API identifier for your MCP server
+- `MCP_SERVER_URL`: URL where your MCP server is deployed (for metadata)
 
-### Server Configuration
+### Auth0 OAuth 2.1 Setup
+
+This server uses Auth0 as the OAuth 2.1 authorization server. You'll need to configure an Auth0 Application to secure your MCP resources.
+
+#### 1. Create Auth0 Application
+
+1. Log in to your [Auth0 Dashboard](https://manage.auth0.com)
+2. Navigate to **Applications** → **Create Application**
+3. Choose **Machine to Machine Applications** or **Single Page Application** based on your client type
+4. Configure the following settings:
+
+**Application Settings:**
+```
+Application Type: Single Page Application (for web clients)
+Token Endpoint Authentication Method: None (for public clients)
+Allowed Callback URLs: https://your-client-domain.com/callback
+Allowed Web Origins: https://your-client-domain.com
+Allowed Origins (CORS): https://your-client-domain.com
+```
+
+**Advanced Settings → Grant Types:**
+- ✅ Authorization Code
+- ✅ Refresh Token
+- ✅ Implicit (if needed for your client)
+
+#### 2. Configure Auth0 API
+
+1. Navigate to **APIs** → **Create API**
+2. Set up your API:
+```
+Name: MCP Book Server API
+Identifier: https://your-mcp-server.com/api (this becomes AUTH0_AUDIENCE)
+Signing Algorithm: RS256
+```
+
+3. Configure **Scopes**:
+```
+mcp:access - Access MCP tools and resources
+mcp:tools - Execute MCP tool operations
+```
+
+#### 3. Environment Configuration
+
+Set the following environment variables:
+
+```bash
+# Auth0 Configuration
+AUTH0_DOMAIN="your-domain.auth0.com"
+AUTH0_AUDIENCE="https://your-mcp-server.com/api"
+
+# Server Configuration
+MCP_SERVER_URL="https://your-mcp-server.com/mcp"
+ENABLE_OAUTH="true"
+```
+
+#### 4. OAuth 2.1 Flow
+
+Clients now authenticate directly with Auth0:
+
+1. **Authorization Request**: Client redirects to `https://your-domain.auth0.com/authorize`
+2. **User Authentication**: User authenticates with Auth0
+3. **Authorization Code**: Auth0 redirects back with authorization code
+4. **Token Exchange**: Client exchanges code for Auth0 access token
+5. **Resource Access**: Client uses Auth0 token to access MCP server
+
+**Example Authorization URL:**
+```
+https://your-domain.auth0.com/authorize?
+  response_type=code&
+  client_id=YOUR_CLIENT_ID&
+  redirect_uri=https://your-app.com/callback&
+  scope=openid profile email mcp:access mcp:tools&
+  audience=https://your-mcp-server.com/api&
+  code_challenge=YOUR_PKCE_CHALLENGE&
+  code_challenge_method=S256&
+  state=YOUR_STATE
+```
+
+#### 5. Client Integration
+
+Your OAuth clients should:
+- Use PKCE (Proof Key for Code Exchange) for security
+- Request appropriate scopes (`mcp:access`, `mcp:tools`)
+- Include the `audience` parameter matching your `AUTH0_AUDIENCE`
+- Send Auth0 access tokens in the `Authorization: Bearer` header
+
+#### 6. Testing OAuth Setup
+
+Test your configuration:
+
+```bash
+# Check OAuth metadata
+curl https://your-mcp-server.com/.well-known/oauth-protected-resource
+
+# Verify health endpoint
+curl https://your-mcp-server.com/health
+
+# Test authenticated request (with valid Auth0 token)
+curl -H "Authorization: Bearer YOUR_AUTH0_TOKEN" \
+     https://your-mcp-server.com/mcp
+```
+
+### MCP Server Configuration
 
 The server can be configured programmatically:
 
