@@ -79,6 +79,7 @@ jspm_packages/
 .env.railway
 .env.production
 .env.mcp-dev
+.env.mcp-production.ask-alex-medicare
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
