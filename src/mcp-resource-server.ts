@@ -513,8 +513,18 @@ class MCPResourceServer {
       registerAllTools(requestServer, this.config, {
         supportsOAuth: !!this.authMiddleware,
         getOAuthContext: (extra: any) => {
-          logger.debug('🔍 getOAuthContext called', { hasExtra: !!extra, authInfoPresent: !!(extra?.authInfo) });
-          return extra?.authInfo;
+          logger.debug('🔍 getOAuthContext called', { hasExtra: !!extra });
+          // Try to get auth info from the extra parameter first, then from req
+          if (extra?.authInfo) {
+            logger.debug('📋 Found authInfo in extra parameter');
+            return extra.authInfo;
+          }
+          if ((req as any).mcpAuthInfo) {
+            logger.debug('📋 Found authInfo in request object');
+            return (req as any).mcpAuthInfo;
+          }
+          logger.debug('⚠️  No authInfo found');
+          return authInfo; // Fallback to the auth info we extracted
         }
       });
 
@@ -535,6 +545,16 @@ class MCPResourceServer {
       
       // Handle the request through the per-request transport
       logger.info('📨 Processing request through per-request transport');
+      
+      // Store auth context in the request for handlers to access
+      if (authInfo) {
+        (req as any).mcpAuthInfo = authInfo;
+        logger.info('🔐 Auth context attached to request', {
+          hasAuthInfo: !!authInfo,
+          scopes: authInfo?.scopes || []
+        });
+      }
+      
       await requestTransport.handleRequest(req as any, res, req.body);
       
       logger.info('✅ Request processed successfully');
