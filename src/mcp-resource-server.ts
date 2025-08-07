@@ -13,6 +13,7 @@ import {
 } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/provider.js';
+import { createStytchJWKSVerifier } from './auth/jwks-verifier';
 import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { OAuthMetadata } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { BookKnowledgeConfig, ServerConfig } from './types/index';
@@ -138,28 +139,149 @@ class MCPResourceServer {
    * Setup OAuth authentication middleware
    */
   private async setupOAuth(): Promise<void> {
-    const authServerUrl = process.env['AUTH_SERVER_URL'] || 'http://localhost:3001';
+    const authServerUrl = process.env['STYTCH_DOMAIN'] || process.env['AUTH_SERVER_URL'] || 'http://localhost:3001';
     const mcpServerUrl = process.env['MCP_SERVER_URL'] || `http://localhost:${this.serverConfig.port}/mcp`;
     
     try {
-      // Fetch OAuth metadata from authorization server
-      logger.info('Fetching OAuth metadata from authorization server...');
-      const metadataResponse = await fetch(`${authServerUrl}/.well-known/oauth-authorization-server`);
+      // For Stytch, we use JWKS directly instead of fetching OAuth metadata
+      const stytchDomain = process.env['STYTCH_DOMAIN'];
       
-      if (!metadataResponse.ok) {
-        throw new Error(`Failed to fetch OAuth metadata: ${metadataResponse.statusText}`);
+      let oauthMetadata: OAuthMetadata;
+      let tokenVerifier: OAuthTokenVerifier;
+      
+      if (stytchDomain) {
+        logger.info('Setting up JWKS-based authentication with Stytch...');
+        
+        // Create JWKS verifier for Stytch
+        tokenVerifier = createStytchJWKSVerifier();
+        
+        // Create OAuth metadata for Stytch
+        oauthMetadata = {
+          issuer: stytchDomain,
+          authorization_endpoint: `${stytchDomain}/oauth/authorize`,
+          token_endpoint: `${stytchDomain}/oauth/token`,
+          ['jwks_uri']: `${stytchDomain}/.well-known/jwks.json`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          subject_types_supported: ['public'],
+          id_token_signing_alg_values_supported: ['RS256']
+        };
+        
+        logger.info('JWKS-based authentication configured', {
+          issuer: oauthMetadata.issuer,
+          jwksUri: oauthMetadata['jwks_uri']
+        });
+      } else {
+        // Fallback to introspection-based authentication
+        logger.info('Fetching OAuth metadata from authorization server...');
+        const metadataResponse = await fetch(`${authServerUrl}/.well-known/oauth-authorization-server`);
+        
+        if (!metadataResponse.ok) {
+          throw new Error(`Failed to fetch OAuth metadata: ${metadataResponse.statusText}`);
+        }
+        
+        oauthMetadata = await metadataResponse.json() as OAuthMetadata;
+        
+        logger.info('OAuth metadata retrieved', {
+          issuer: oauthMetadata.issuer,
+          authorizationEndpoint: oauthMetadata.authorization_endpoint,
+          tokenEndpoint: oauthMetadata.token_endpoint,
+          introspectionEndpoint: (oauthMetadata as any).introspection_endpoint
+        });
+
+        // Create token verifier for introspection (fallback)
+        tokenVerifier = {
+          async verifyAccessToken(token: string): Promise<AuthInfo> {
+            const introspectionEndpoint = (oauthMetadata as any).introspection_endpoint;
+            
+            if (!introspectionEndpoint) {
+              throw new Error('No introspection endpoint available');
+            }
+
+            try {
+              logger.debug('🔍 Sending token introspection request', {
+                endpoint: introspectionEndpoint,
+                tokenPreview: token.substring(0, 20) + '...',
+                timestamp: new Date().toISOString()
+              });
+
+              const response = await fetch(introspectionEndpoint, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams({ token }).toString()
+              });
+
+              if (!response.ok) {
+                logger.error('❌ Introspection request failed', {
+                  status: response.status,
+                  statusText: response.statusText,
+                  endpoint: introspectionEndpoint
+                });
+                throw new Error(`Introspection failed: ${response.statusText}`);
+              }
+
+              const data = await response.json() as any;
+              
+              logger.debug('📋 Introspection response received', {
+                active: data.active,
+                clientId: data.client_id,
+                exp: data.exp,
+                expiresAt: data.exp ? new Date(data.exp * 1000).toISOString() : 'no exp',
+                currentTime: new Date().toISOString(),
+                timeUntilExpiry: data.exp ? data.exp - Math.floor(Date.now() / 1000) : 'no exp'
+              });
+              
+              if (!data.active) {
+                logger.warn('⚠️ Token is not active', {
+                  reason: 'Token may be expired or invalid',
+                  tokenPreview: token.substring(0, 20) + '...'
+                });
+                throw new Error('Token is not active');
+              }
+
+              // Convert introspection response to AuthInfo
+              const authInfo: AuthInfo = {
+                token,
+                clientId: data.client_id,
+                scopes: data.scope ? data.scope.split(' ') : [],
+                expiresAt: data.exp,
+                extra: {
+                  sub: data.sub,
+                  token_type: data.token_type
+                }
+              };
+              
+              // Add resource if present
+              if (data.aud) {
+                (authInfo as any).resource = new URL(data.aud);
+              }
+              
+              return authInfo;
+
+            } catch (error) {
+              logger.error('Token introspection error:', error);
+              throw new Error('Invalid or expired token');
+            }
+          }
+        };
       }
-      
-      const oauthMetadata = await metadataResponse.json() as OAuthMetadata;
-      
-      logger.info('OAuth metadata retrieved', {
-        issuer: oauthMetadata.issuer,
-        authorizationEndpoint: oauthMetadata.authorization_endpoint,
-        tokenEndpoint: oauthMetadata.token_endpoint,
-        introspectionEndpoint: (oauthMetadata as any).introspection_endpoint
+
+      // Add custom OAuth protected resource metadata with bearer_methods_supported
+      this.app.get('/.well-known/oauth-protected-resource', (_req, res) => {
+        const protectedResourceMetadata = {
+          resource: mcpServerUrl,
+          authorization_servers: [oauthMetadata.issuer],
+          scopes_supported: ['mcp:access', 'mcp:tools'],
+          resource_name: 'TypeScript Book MCP Server',
+          resource_documentation: `http://localhost:${this.serverConfig.port}/`,
+          bearer_methods_supported: ['header', 'body']
+        };
+        res.json(protectedResourceMetadata);
       });
 
-      // Add OAuth metadata routes to advertise our protected resource
+      // Add OAuth metadata routes (excluding protected resource since we handle it above)
       this.app.use(mcpAuthMetadataRouter({
         oauthMetadata,
         resourceServerUrl: new URL(mcpServerUrl),
@@ -167,84 +289,6 @@ class MCPResourceServer {
         resourceName: 'TypeScript Book MCP Server',
         serviceDocumentationUrl: new URL('/', `http://localhost:${this.serverConfig.port}`)
       }));
-
-      // Create token verifier for introspection
-      const tokenVerifier: OAuthTokenVerifier = {
-        async verifyAccessToken(token: string): Promise<AuthInfo> {
-          const introspectionEndpoint = (oauthMetadata as any).introspection_endpoint;
-          
-          if (!introspectionEndpoint) {
-            throw new Error('No introspection endpoint available');
-          }
-
-          try {
-            logger.debug('🔍 Sending token introspection request', {
-              endpoint: introspectionEndpoint,
-              tokenPreview: token.substring(0, 20) + '...',
-              timestamp: new Date().toISOString()
-            });
-
-            const response = await fetch(introspectionEndpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-              },
-              body: new URLSearchParams({ token }).toString()
-            });
-
-            if (!response.ok) {
-              logger.error('❌ Introspection request failed', {
-                status: response.status,
-                statusText: response.statusText,
-                endpoint: introspectionEndpoint
-              });
-              throw new Error(`Introspection failed: ${response.statusText}`);
-            }
-
-            const data = await response.json() as any;
-            
-            logger.debug('📋 Introspection response received', {
-              active: data.active,
-              clientId: data.client_id,
-              exp: data.exp,
-              expiresAt: data.exp ? new Date(data.exp * 1000).toISOString() : 'no exp',
-              currentTime: new Date().toISOString(),
-              timeUntilExpiry: data.exp ? data.exp - Math.floor(Date.now() / 1000) : 'no exp'
-            });
-            
-            if (!data.active) {
-              logger.warn('⚠️ Token is not active', {
-                reason: 'Token may be expired or invalid',
-                tokenPreview: token.substring(0, 20) + '...'
-              });
-              throw new Error('Token is not active');
-            }
-
-            // Convert introspection response to AuthInfo
-            const authInfo: AuthInfo = {
-              token,
-              clientId: data.client_id,
-              scopes: data.scope ? data.scope.split(' ') : [],
-              expiresAt: data.exp,
-              extra: {
-                sub: data.sub,
-                token_type: data.token_type
-              }
-            };
-            
-            // Add resource if present
-            if (data.aud) {
-              (authInfo as any).resource = new URL(data.aud);
-            }
-            
-            return authInfo;
-
-          } catch (error) {
-            logger.error('Token introspection error:', error);
-            throw new Error('Invalid or expired token');
-          }
-        }
-      };
 
       // Create bearer auth middleware
       this.authMiddleware = requireBearerAuth({
@@ -545,8 +589,9 @@ class MCPResourceServer {
     // Register all tools with OAuth context support
     registerAllTools(this.server, this.config, {
       supportsOAuth: !!this.authMiddleware,
-      getOAuthContext: (transport: any) => {
-        return (transport as any).mcpAuth;
+      getOAuthContext: (extra: any) => {
+        // Auth context is passed as 'authInfo' in the extra parameter
+        return extra?.authInfo;
       }
     });
     

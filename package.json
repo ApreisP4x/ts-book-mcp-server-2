@@ -41,6 +41,7 @@
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.15.0",
+    "@stytch/vanilla-js": "^5.29.0",
     "axios": "^1.10.0",
     "compression": "^1.8.0",
     "cors": "^2.8.5",
@@ -53,6 +54,7 @@
     "morgan": "^1.10.0",
     "node-oauth2-server": "^2.4.0",
     "rate-limiter-flexible": "^7.1.1",
+    "stytch": "^12.27.1",
     "uuid": "^11.1.0",
     "zod": "^3.22.4"
   },
