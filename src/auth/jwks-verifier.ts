@@ -228,27 +228,3 @@ export function createStytchJWKSVerifier(): JWKSVerifier {
   });
 }
 
-/**
- * Create generic JWKS verifier from environment variables
- */
-export function createGenericJWKSVerifier(): JWKSVerifier {
-  const jwksUri = process.env['JWKS_URI'];
-  const issuer = process.env['JWT_ISSUER'];
-  const audience = process.env['JWT_AUDIENCE'];
-
-  if (!jwksUri || !issuer) {
-    throw new Error('JWKS_URI and JWT_ISSUER environment variables are required');
-  }
-
-  const config: JWKSVerifierConfig = {
-    jwksUri,
-    issuer,
-    algorithms: ['RS256']
-  };
-  
-  if (audience) {
-    config.audience = audience;
-  }
-  
-  return new JWKSVerifier(config);
-}
