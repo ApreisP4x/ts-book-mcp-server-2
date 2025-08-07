@@ -497,12 +497,23 @@ class MCPResourceServer {
       const sessionId = req.headers['mcp-session-id'] as string;
       const authInfo = (req as any).auth as AuthInfo;
 
+      logger.info('🔍 MCP request received', {
+        method: req.method,
+        hasAuth: !!authInfo,
+        sessionId,
+        contentType: req.headers['content-type'],
+        bodyKeys: req.body ? Object.keys(req.body) : [],
+        userAgent: req.headers['user-agent']
+      });
+
       if (authInfo) {
-        logger.debug('Authenticated MCP request', {
+        logger.info('🔐 Authenticated MCP request', {
           clientId: authInfo.clientId,
           scopes: authInfo.scopes,
           sessionId
         });
+      } else {
+        logger.warn('⚠️  MCP request without authentication');
       }
 
       let transport: StreamableHTTPServerTransport;
@@ -510,18 +521,21 @@ class MCPResourceServer {
       if (sessionId && this.transports.has(sessionId)) {
         // Reuse existing transport
         transport = this.transports.get(sessionId)!;
+        logger.debug('♻️  Reusing existing transport for session', { sessionId });
       } else {
         // Create new transport
+        logger.info('🆕 Creating new transport', { sessionId });
         transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (newSessionId: string) => {
-            logger.debug(`New session initialized: ${newSessionId}`);
+            logger.info(`✅ New session initialized: ${newSessionId}`);
             this.transports.set(newSessionId, transport);
           }
         });
 
         // Connect MCP server to transport if not already connected
         if (!sessionId) {
+          logger.info('🔗 Connecting server to new transport');
           await this.server.connect(transport);
         }
       }
@@ -529,10 +543,11 @@ class MCPResourceServer {
       // The auth middleware has already set req.auth, which the transport will pass as extra.authInfo
       
       // Handle the request through the transport
+      logger.info('📨 Forwarding request to transport');
       await transport.handleRequest(req as any, res, req.body);
 
     } catch (error) {
-      logger.error('Error handling MCP request:', error);
+      logger.error('❌ Error handling MCP request:', error);
       if (!res.headersSent) {
         res.status(500).json({
           error: 'internal_server_error',

@@ -67,8 +67,21 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
 
   // Register list tools handler
   server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
+    logger.info('🛠️ ListToolsRequestSchema handler called', {
+      hasExtra: !!extra,
+      extraKeys: extra ? Object.keys(extra) : [],
+      authInfoPresent: !!(extra?.authInfo)
+    });
+
     // Get OAuth context if available
     const oauthContext = oauthOptions?.getOAuthContext?.(extra);
+    
+    logger.info('📋 OAuth context retrieved', {
+      hasOAuthContext: !!oauthContext,
+      hasScopes: !!(oauthContext?.scopes),
+      scopes: oauthContext?.scopes || [],
+      clientId: oauthContext?.clientId
+    });
     
     // Build the full list of available tools based on configuration
     const allTools = [
@@ -90,10 +103,12 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
     // Filter tools based on user's OAuth scopes
     const tools = filterToolsByScopes(allTools, oauthContext);
 
-    logger.debug(`Returning ${tools.length} tools for user`, {
+    logger.info('✅ Returning filtered tools', {
+      originalCount: allTools.length,
+      filteredCount: tools.length,
+      filteredTools: tools.map(t => t.name),
       hasOAuth: !!oauthContext,
-      scopes: oauthContext?.scopes || [],
-      toolCount: tools.length
+      scopes: oauthContext?.scopes || []
     });
     
     return { tools };
