@@ -1,5 +1,4 @@
 import express from 'express';
-import { randomUUID } from 'crypto';
 import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
@@ -32,11 +31,9 @@ const logger = createLogger('MCPResourceServer');
  * Implements 2025 MCP specification for protected resources
  */
 class MCPResourceServer {
-  private server: Server;
   private config: BookKnowledgeConfig;
   private serverConfig: ServerConfig;
   private app: express.Application;
-  private transport: StreamableHTTPServerTransport;
   private authMiddleware?: express.RequestHandler;
   private configPath: string;
 
@@ -60,27 +57,6 @@ class MCPResourceServer {
     // Initialize Express app
     this.app = express();
     this.config = {} as BookKnowledgeConfig;
-    
-    // Initialize MCP server
-    this.server = new Server(
-      {
-        name: this.serverConfig.name,
-        version: this.serverConfig.version
-      },
-      {
-        capabilities: {
-          tools: {}
-        }
-      }
-    );
-
-    // Initialize base StreamableHTTP transport
-    this.transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (sessionId: string) => {
-        logger.debug(`Session initialized: ${sessionId}`);
-      }
-    });
   }
 
   /**
@@ -512,18 +488,56 @@ class MCPResourceServer {
         logger.warn('⚠️  MCP request without authentication');
       }
 
-      // Use the single base transport that was connected during initialization
-      // The auth middleware has already set req.auth, which the transport will pass as extra.authInfo
+      // Stateless pattern: Create fresh server and transport for each request
+      // This ensures complete isolation and proper auth context flow
+      logger.info('🆕 Creating per-request server and transport (stateless pattern)');
       
-      // Handle the request through the base transport
-      logger.info('📨 Forwarding request to base transport');
-      try {
-        await this.transport.handleRequest(req as any, res, req.body);
-        logger.info('✅ Transport handled request successfully');
-      } catch (transportError) {
-        logger.error('❌ Transport error:', transportError);
-        throw transportError;
-      }
+      const requestServer = new Server(
+        {
+          name: this.serverConfig.name,
+          version: this.serverConfig.version
+        },
+        {
+          capabilities: {
+            tools: {}
+          }
+        }
+      );
+
+      const requestTransport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined // Stateless mode
+      });
+
+      // Register tools for this specific request with auth context
+      logger.info('🛠️  Registering tools with auth context for this request');
+      registerAllTools(requestServer, this.config, {
+        supportsOAuth: !!this.authMiddleware,
+        getOAuthContext: (extra: any) => {
+          logger.debug('🔍 getOAuthContext called', { hasExtra: !!extra, authInfoPresent: !!(extra?.authInfo) });
+          return extra?.authInfo;
+        }
+      });
+
+      // Setup cleanup when request finishes
+      res.on('close', () => {
+        logger.debug('🧹 Request finished, cleaning up resources');
+        try {
+          requestTransport.close();
+          requestServer.close();
+        } catch (cleanupError) {
+          logger.error('Error during cleanup:', cleanupError);
+        }
+      });
+
+      // Connect server to transport
+      logger.info('🔗 Connecting request server to transport');
+      await requestServer.connect(requestTransport);
+      
+      // Handle the request through the per-request transport
+      logger.info('📨 Processing request through per-request transport');
+      await requestTransport.handleRequest(req as any, res, req.body);
+      
+      logger.info('✅ Request processed successfully');
 
     } catch (error) {
       logger.error('❌ Error handling MCP request:', error);
@@ -569,15 +583,8 @@ class MCPResourceServer {
         logger.warn('⚠️ OAuth authentication disabled');
       }
       
-      // Step 3: Connect MCP server to base transport
-      logger.info('🔗 Connecting MCP server to transport...');
-      await this.server.connect(this.transport);
-      logger.info('✅ MCP server connected to transport');
-      
-      // Step 4: Setup tools
-      logger.info('🛠️ Setting up tools...');
-      await this.setupTools();
-      logger.info('✅ Tools setup completed');
+      // Note: We use stateless per-request servers, so no base server connection needed
+      logger.info('✅ Server ready for per-request MCP handling');
       
       logger.info('🎉 MCP Resource Server initialized successfully');
       
@@ -590,24 +597,6 @@ class MCPResourceServer {
       });
       throw error;
     }
-  }
-
-  /**
-   * Setup all tools based on configuration
-   */
-  private async setupTools(): Promise<void> {
-    logger.info('Setting up tools...');
-    
-    // Register all tools with OAuth context support
-    registerAllTools(this.server, this.config, {
-      supportsOAuth: !!this.authMiddleware,
-      getOAuthContext: (extra: any) => {
-        // Auth context is passed as 'authInfo' in the extra parameter
-        return extra?.authInfo;
-      }
-    });
-    
-    logger.info('All tools setup completed');
   }
 
   /**
@@ -656,13 +645,8 @@ class MCPResourceServer {
       const gracefulShutdown = (signal: string) => {
         logger.info(`${signal} received, shutting down gracefully...`);
         
-        // Close the main transport
-        try {
-          this.transport.close();
-          logger.debug('Closed main transport');
-        } catch (error) {
-          logger.error('Error closing main transport:', error);
-        }
+        // Note: Per-request transports are cleaned up automatically when requests finish
+        logger.debug('Shutting down HTTP server (per-request transports auto-cleanup)');
         
         httpServer.close(() => {
           logger.info('MCP Resource Server closed');
