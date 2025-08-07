@@ -533,11 +533,9 @@ class MCPResourceServer {
           }
         });
 
-        // Connect MCP server to transport if not already connected
-        if (!sessionId) {
-          logger.info('🔗 Connecting server to new transport');
-          await this.server.connect(transport);
-        }
+        // Connect MCP server to the new transport
+        logger.info('🔗 Connecting server to new transport');
+        await this.server.connect(transport);
       }
 
       // The auth middleware has already set req.auth, which the transport will pass as extra.authInfo
