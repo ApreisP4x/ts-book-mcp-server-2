@@ -36,25 +36,58 @@ const TOOL_SCOPE_REQUIREMENTS: Record<string, string> = {
  * Helper function to filter tools based on user's OAuth scopes
  */
 function filterToolsByScopes(tools: any[], authInfo?: AuthInfo): any[] {
+  logger.info('🔍 Filtering tools by scopes', {
+    toolCount: tools.length,
+    toolNames: tools.map(t => t.name),
+    hasAuthInfo: !!authInfo,
+    userScopes: authInfo?.scopes || []
+  });
+
   if (!authInfo || !authInfo.scopes) {
-    // If no auth info, return all tools (for backward compatibility)
+    logger.info('⚠️  No auth info, returning all tools for backward compatibility');
     return tools;
   }
 
   const userScopes = authInfo.scopes;
+  logger.info('📋 Scope constants', {
+    SCOPES_ACCESS: SCOPES.ACCESS,
+    SCOPES_TOOLS: SCOPES.TOOLS
+  });
   
-  return tools.filter(tool => {
+  const filteredTools = tools.filter(tool => {
     const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
+    
+    logger.debug(`🔧 Checking tool: ${tool.name}`, {
+      requiredScope,
+      userScopes,
+      hasRequiredScope: requiredScope ? userScopes.includes(requiredScope) : 'not_mapped'
+    });
     
     // If no scope requirement is defined, default to requiring SCOPES.TOOLS
     if (!requiredScope) {
       // For workflow tools (not in our static mapping), require SCOPES.TOOLS
-      return userScopes.includes(SCOPES.TOOLS);
+      const hasToolsScope = userScopes.includes(SCOPES.TOOLS);
+      logger.debug(`🔄 Tool ${tool.name} not in mapping, checking for SCOPES.TOOLS (${SCOPES.TOOLS})`, {
+        hasToolsScope
+      });
+      return hasToolsScope;
     }
     
     // Check if user has the required scope
-    return userScopes.includes(requiredScope);
+    const hasScope = userScopes.includes(requiredScope);
+    logger.debug(`✅ Tool ${tool.name} requires ${requiredScope}`, {
+      hasScope
+    });
+    return hasScope;
   });
+
+  logger.info('🎯 Final filtered tools', {
+    originalCount: tools.length,
+    filteredCount: filteredTools.length,
+    filteredToolNames: filteredTools.map(t => t.name)
+  });
+
+  return filteredTools;
 }
 
 /**
@@ -99,6 +132,20 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
       // Dynamic workflow tools
       ...getWorkflowToolDefinitions(config)
     ];
+
+    logger.info('🛠️  Generated tools before filtering', {
+      totalCount: allTools.length,
+      coreTools: ['get_book_info', 'list_workflows'],
+      thinkingToolsEnabled: {
+        sequential_thinking: !!config.tools?.['sequential_thinking']?.enabled,
+        think_as: !!config.tools?.['think_as']?.enabled
+      },
+      analysisToolsEnabled: {
+        check_brain_response: !!config.tools?.['check_brain_response']?.enabled
+      },
+      workflowToolsCount: getWorkflowToolDefinitions(config).length,
+      allToolNames: allTools.map(t => t.name)
+    });
 
     // Filter tools based on user's OAuth scopes
     const tools = filterToolsByScopes(allTools, oauthContext);
