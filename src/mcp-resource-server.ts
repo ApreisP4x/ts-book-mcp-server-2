@@ -526,9 +526,8 @@ class MCPResourceServer {
         }
       }
 
-      // Add auth context to request for tools to access
-      (req as any).mcpAuth = authInfo;
-
+      // The auth middleware has already set req.auth, which the transport will pass as extra.authInfo
+      
       // Handle the request through the transport
       await transport.handleRequest(req as any, res, req.body);
 

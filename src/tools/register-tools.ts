@@ -21,6 +21,43 @@ interface OAuthToolOptions {
 }
 
 /**
+ * Mapping of tool names to their required scopes
+ */
+const TOOL_SCOPE_REQUIREMENTS: Record<string, string> = {
+  'get_book_info': SCOPES.ACCESS,  // Only requires mcp:access
+  'list_workflows': SCOPES.TOOLS,
+  'sequential_thinking': SCOPES.TOOLS,
+  'think_as': SCOPES.TOOLS,
+  'check_brain_response': SCOPES.TOOLS,
+  // Workflow tools are added dynamically and all require SCOPES.TOOLS
+};
+
+/**
+ * Helper function to filter tools based on user's OAuth scopes
+ */
+function filterToolsByScopes(tools: any[], authInfo?: AuthInfo): any[] {
+  if (!authInfo || !authInfo.scopes) {
+    // If no auth info, return all tools (for backward compatibility)
+    return tools;
+  }
+
+  const userScopes = authInfo.scopes;
+  
+  return tools.filter(tool => {
+    const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
+    
+    // If no scope requirement is defined, default to requiring SCOPES.TOOLS
+    if (!requiredScope) {
+      // For workflow tools (not in our static mapping), require SCOPES.TOOLS
+      return userScopes.includes(SCOPES.TOOLS);
+    }
+    
+    // Check if user has the required scope
+    return userScopes.includes(requiredScope);
+  });
+}
+
+/**
  * Register all tools with the MCP server
  */
 export function registerAllTools(server: Server, config: BookKnowledgeConfig, oauthOptions?: OAuthToolOptions): void {
@@ -29,8 +66,12 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
   });
 
   // Register list tools handler
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const tools = [
+  server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
+    // Get OAuth context if available
+    const oauthContext = oauthOptions?.getOAuthContext?.(extra);
+    
+    // Build the full list of available tools based on configuration
+    const allTools = [
       // Core tools
       getBookInfoToolDefinition(),
       getListWorkflowsToolDefinition(),
@@ -46,7 +87,15 @@ export function registerAllTools(server: Server, config: BookKnowledgeConfig, oa
       ...getWorkflowToolDefinitions(config)
     ];
 
-    logger.debug(`Returning ${tools.length} tools`);
+    // Filter tools based on user's OAuth scopes
+    const tools = filterToolsByScopes(allTools, oauthContext);
+
+    logger.debug(`Returning ${tools.length} tools for user`, {
+      hasOAuth: !!oauthContext,
+      scopes: oauthContext?.scopes || [],
+      toolCount: tools.length
+    });
+    
     return { tools };
   });
 
