@@ -269,7 +269,22 @@ class MCPResourceServer {
       }
 
       // Add custom OAuth protected resource metadata with bearer_methods_supported
+      // Handle OPTIONS preflight explicitly
+      this.app.options('/.well-known/oauth-protected-resource', (_req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.setHeader('Access-Control-Max-Age', '86400');
+        res.status(204).send();
+      });
+      
       this.app.get('/.well-known/oauth-protected-resource', (_req, res) => {
+        // Set explicit CORS headers for the GET request
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        
         const protectedResourceMetadata = {
           resource: mcpServerUrl,
           authorization_servers: [oauthMetadata.issuer],
