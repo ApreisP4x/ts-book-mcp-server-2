@@ -140,7 +140,7 @@ class MCPResourceServer {
    */
   private async setupOAuth(): Promise<void> {
     const authServerUrl = process.env['STYTCH_DOMAIN'] || process.env['AUTH_SERVER_URL'] || 'http://localhost:3001';
-    const mcpServerUrl = process.env['MCP_SERVER_URL'] || `http://localhost:${this.serverConfig.port}/mcp`;
+    const mcpServerUrl = `${process.env['MCP_BASE_SERVER_URL']}/mcp` || `http://localhost:${this.serverConfig.port}/mcp`;
     
     try {
       // For Stytch, we use JWKS directly instead of fetching OAuth metadata
@@ -730,7 +730,7 @@ async function main(): Promise<void> {
     logger.info(`  HOST: ${process.env['HOST'] || 'not set (using 0.0.0.0)'}`);
     logger.info(`  NODE_ENV: ${process.env['NODE_ENV'] || 'not set (using development)'}`);
     logger.info(`  AUTH_SERVER_URL: ${process.env['AUTH_SERVER_URL'] || 'not set'}`);
-    logger.info(`  MCP_SERVER_URL: ${process.env['MCP_SERVER_URL'] || 'not set'}`);
+    logger.info(`  MCP_BASE_SERVER_URL: ${process.env['MCP_BASE_SERVER_URL'] || 'not set'}`);
     logger.info(`  ENABLE_OAUTH: ${process.env['ENABLE_OAUTH'] || 'not set (default: true)'}`);
     
     // Check if config file exists
