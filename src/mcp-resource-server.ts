@@ -37,7 +37,6 @@ class MCPResourceServer {
   private serverConfig: ServerConfig;
   private app: express.Application;
   private transport: StreamableHTTPServerTransport;
-  private transports: Map<string, StreamableHTTPServerTransport> = new Map();
   private authMiddleware?: express.RequestHandler;
   private configPath: string;
 
@@ -75,12 +74,11 @@ class MCPResourceServer {
       }
     );
 
-    // Initialize base StreamableHTTP transport (for session management)
+    // Initialize base StreamableHTTP transport
     this.transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sessionId: string) => {
         logger.debug(`Session initialized: ${sessionId}`);
-        this.transports.set(sessionId, this.transport);
       }
     });
   }
@@ -494,58 +492,45 @@ class MCPResourceServer {
    */
   private async handleMCPRequest(req: express.Request, res: express.Response): Promise<void> {
     try {
-      const sessionId = req.headers['mcp-session-id'] as string;
       const authInfo = (req as any).auth as AuthInfo;
 
       logger.info('🔍 MCP request received', {
         method: req.method,
         hasAuth: !!authInfo,
-        sessionId,
         contentType: req.headers['content-type'],
         bodyKeys: req.body ? Object.keys(req.body) : [],
+        requestBody: JSON.stringify(req.body),
         userAgent: req.headers['user-agent']
       });
 
       if (authInfo) {
         logger.info('🔐 Authenticated MCP request', {
           clientId: authInfo.clientId,
-          scopes: authInfo.scopes,
-          sessionId
+          scopes: authInfo.scopes
         });
       } else {
         logger.warn('⚠️  MCP request without authentication');
       }
 
-      let transport: StreamableHTTPServerTransport;
-
-      if (sessionId && this.transports.has(sessionId)) {
-        // Reuse existing transport
-        transport = this.transports.get(sessionId)!;
-        logger.debug('♻️  Reusing existing transport for session', { sessionId });
-      } else {
-        // Create new transport
-        logger.info('🆕 Creating new transport', { sessionId });
-        transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-          onsessioninitialized: (newSessionId: string) => {
-            logger.info(`✅ New session initialized: ${newSessionId}`);
-            this.transports.set(newSessionId, transport);
-          }
-        });
-
-        // Connect MCP server to the new transport
-        logger.info('🔗 Connecting server to new transport');
-        await this.server.connect(transport);
-      }
-
+      // Use the single base transport that was connected during initialization
       // The auth middleware has already set req.auth, which the transport will pass as extra.authInfo
       
-      // Handle the request through the transport
-      logger.info('📨 Forwarding request to transport');
-      await transport.handleRequest(req as any, res, req.body);
+      // Handle the request through the base transport
+      logger.info('📨 Forwarding request to base transport');
+      try {
+        await this.transport.handleRequest(req as any, res, req.body);
+        logger.info('✅ Transport handled request successfully');
+      } catch (transportError) {
+        logger.error('❌ Transport error:', transportError);
+        throw transportError;
+      }
 
     } catch (error) {
       logger.error('❌ Error handling MCP request:', error);
+      logger.error('Error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined
+      });
       if (!res.headersSent) {
         res.status(500).json({
           error: 'internal_server_error',
@@ -671,14 +656,12 @@ class MCPResourceServer {
       const gracefulShutdown = (signal: string) => {
         logger.info(`${signal} received, shutting down gracefully...`);
         
-        // Close all transports
-        for (const [sessionId, transport] of this.transports) {
-          try {
-            transport.close();
-            logger.debug(`Closed transport for session: ${sessionId}`);
-          } catch (error) {
-            logger.error(`Error closing transport for session ${sessionId}:`, error);
-          }
+        // Close the main transport
+        try {
+          this.transport.close();
+          logger.debug('Closed main transport');
+        } catch (error) {
+          logger.error('Error closing main transport:', error);
         }
         
         httpServer.close(() => {
