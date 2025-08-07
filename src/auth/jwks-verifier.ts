@@ -143,7 +143,20 @@ export class JWKSVerifier implements OAuthTokenVerifier {
       });
 
       // Extract scopes from token
-      const scopes = decoded.scope ? decoded.scope.split(' ') : [];
+      logger.info('🔍 Raw JWT scope parsing', {
+        rawScope: decoded.scope,
+        scopeType: typeof decoded.scope,
+        scopeLength: decoded.scope?.length || 0
+      });
+      
+      const scopes = decoded.scope ? decoded.scope.split(' ').filter(s => s.trim().length > 0) : [];
+      
+      logger.info('📋 Parsed JWT scopes', {
+        parsedScopes: scopes,
+        scopeCount: scopes.length,
+        containsMcpTools: scopes.includes('mcp:tools'),
+        containsMcpAccess: scopes.includes('mcp:access')
+      });
 
       // Create AuthInfo object
       const authInfo: AuthInfo = {
