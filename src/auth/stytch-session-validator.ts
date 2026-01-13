@@ -208,9 +208,9 @@ export class StytchSessionValidator {
    * Extract scopes from session custom claims
    */
   private extractScopesFromSession(session: StytchSessionResponse['session']): string[] {
-    // Default to minimal scope for fail-safe security
-    // Only grant mcp:access by default - mcp:tools requires explicit grant
-    const defaultScopes = ['mcp:access'];
+    // Default to full MCP access for user convenience
+    // Custom claims can override this if more restrictive access is needed
+    const defaultScopes = ['mcp:access', 'mcp:tools'];
 
     // Check for custom scopes in session claims
     const customScopes = session.custom_claims?.['scopes'];
