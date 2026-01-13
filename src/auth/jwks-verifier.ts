@@ -3,6 +3,7 @@ import jwksRsa from 'jwks-rsa';
 import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import { createLogger } from '../utils/logger';
+import { getStytchSessionValidator } from './stytch-session-validator';
 
 const logger = createLogger('JWKSVerifier');
 
@@ -201,16 +202,47 @@ export class JWKSVerifier implements OAuthTokenVerifier {
       return authInfo;
 
     } catch (error) {
+      // Handle expired tokens specially - try to refresh via Stytch API
+      if (error instanceof jwt.TokenExpiredError) {
+        logger.info('JWT token expired - attempting to refresh via Stytch API', {
+          tokenPreview: token.substring(0, 20) + '...',
+          expiredAt: error.expiredAt
+        });
+
+        try {
+          const sessionValidator = getStytchSessionValidator();
+
+          if (!sessionValidator.isConfigured()) {
+            logger.warn('Stytch session validator not configured - cannot refresh expired token');
+            throw new Error('JWT token has expired and cannot be refreshed');
+          }
+
+          const { authInfo } = await sessionValidator.refreshExpiredJwt(token);
+
+          logger.info('Successfully refreshed expired JWT', {
+            clientId: authInfo.clientId,
+            scopes: authInfo.scopes,
+            newExpiresAt: authInfo.expiresAt ? new Date(authInfo.expiresAt * 1000).toISOString() : 'unknown'
+          });
+
+          return authInfo;
+        } catch (refreshError) {
+          logger.error('Failed to refresh expired JWT', {
+            error: refreshError instanceof Error ? refreshError.message : 'Unknown error',
+            tokenPreview: token.substring(0, 20) + '...'
+          });
+          throw new Error(`JWT token expired and refresh failed: ${refreshError instanceof Error ? refreshError.message : 'Unknown error'}`);
+        }
+      }
+
       logger.error('JWT verification error', {
         error: error instanceof Error ? error.message : 'Unknown error',
         tokenPreview: token.substring(0, 20) + '...'
       });
 
-      // Provide more specific error messages
+      // Provide more specific error messages for other errors
       if (error instanceof jwt.JsonWebTokenError) {
         throw new Error(`Invalid JWT: ${error.message}`);
-      } else if (error instanceof jwt.TokenExpiredError) {
-        throw new Error('JWT token has expired');
       } else if (error instanceof jwt.NotBeforeError) {
         throw new Error('JWT token not active yet');
       } else {
