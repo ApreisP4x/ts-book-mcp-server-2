@@ -72,13 +72,40 @@ export class StytchSessionValidator {
     // Session duration in minutes (default: 24 hours = 1440 minutes)
     this.sessionDurationMinutes = parseInt(process.env['SESSION_DURATION_MINUTES'] || '1440', 10);
 
-    if (!this.projectId || !this.secret) {
-      logger.warn('Stytch credentials not configured - session refresh will not work');
+    // Validate credentials at startup
+    const missingVars: string[] = [];
+    if (!this.projectId) missingVars.push('STYTCH_PROJECT_ID');
+    if (!this.secret) missingVars.push('STYTCH_SECRET');
+
+    if (missingVars.length > 0) {
+      logger.error('CRITICAL: Stytch credentials not configured - JWT refresh will fail', {
+        missingVariables: missingVars,
+        configuredApiUrl: this.apiUrl
+      });
     } else {
       logger.info('Stytch Session Validator initialized', {
         apiUrl: this.apiUrl,
-        sessionDurationMinutes: this.sessionDurationMinutes
+        sessionDurationMinutes: this.sessionDurationMinutes,
+        projectIdConfigured: true,
+        secretConfigured: true
       });
+    }
+  }
+
+  /**
+   * Validate configuration at startup - call this early to catch misconfigurations
+   * @throws Error if required credentials are missing
+   */
+  static validateConfiguration(): void {
+    const projectId = process.env['STYTCH_PROJECT_ID'];
+    const secret = process.env['STYTCH_SECRET'];
+
+    const missingVars: string[] = [];
+    if (!projectId) missingVars.push('STYTCH_PROJECT_ID');
+    if (!secret) missingVars.push('STYTCH_SECRET');
+
+    if (missingVars.length > 0) {
+      throw new Error(`Stytch configuration incomplete. Missing: ${missingVars.join(', ')}`);
     }
   }
 
@@ -181,8 +208,9 @@ export class StytchSessionValidator {
    * Extract scopes from session custom claims
    */
   private extractScopesFromSession(session: StytchSessionResponse['session']): string[] {
-    // Default MCP scopes
-    const defaultScopes = ['mcp:access', 'mcp:tools'];
+    // Default to minimal scope for fail-safe security
+    // Only grant mcp:access by default - mcp:tools requires explicit grant
+    const defaultScopes = ['mcp:access'];
 
     // Check for custom scopes in session claims
     const customScopes = session.custom_claims?.['scopes'];

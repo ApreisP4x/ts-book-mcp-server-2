@@ -47,7 +47,7 @@ export class JWKSVerifier implements OAuthTokenVerifier {
       rateLimit: true,
       jwksRequestsPerMinute: 10,
       cache: true,
-      cacheMaxEntries: 5, // Default value
+      cacheMaxEntries: 10, // Increased for production key rotation
       cacheMaxAge: 600000 // 10 minutes
     });
 
