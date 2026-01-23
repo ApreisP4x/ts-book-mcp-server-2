@@ -590,7 +590,7 @@ class MCPResourceServer {
       logger.info(`🛠️ Available workflows: ${this.config.workflows.length}`);
       
       // Step 2: Setup OAuth authentication
-      if (process.env['ENABLE_OAUTH'] !== 'false') {
+      if (process.env['ENABLE_OAUTH'] === 'true') {
         logger.info('🔐 Setting up OAuth authentication...');
         try {
           await this.setupOAuth();
@@ -735,7 +735,7 @@ async function main(): Promise<void> {
     logger.info('🚀 Starting MCP Resource Server...');
     logger.info(`📁 Using configuration: ${configPath}`);
     logger.info(`🌐 Server will listen on: ${host}:${port}`);
-    logger.info(`🔐 OAuth enabled: ${process.env['ENABLE_OAUTH'] !== 'false'}`);
+    logger.info(`🔐 OAuth enabled: ${process.env['ENABLE_OAUTH'] === 'true'}`);
     logger.info(`🏗️ Environment: ${process.env['NODE_ENV'] || 'development'}`);
     
     // Log all critical environment variables for debugging
@@ -745,7 +745,7 @@ async function main(): Promise<void> {
     logger.info(`  NODE_ENV: ${process.env['NODE_ENV'] || 'not set (using development)'}`);
     logger.info(`  AUTH_SERVER_URL: ${process.env['AUTH_SERVER_URL'] || 'not set'}`);
     logger.info(`  MCP_BASE_SERVER_URL: ${process.env['MCP_BASE_SERVER_URL'] || 'not set'}`);
-    logger.info(`  ENABLE_OAUTH: ${process.env['ENABLE_OAUTH'] || 'not set (default: true)'}`);
+    logger.info(`  ENABLE_OAUTH: ${process.env['ENABLE_OAUTH'] || 'not set (default: false)'}`);
     
     // Check if config file exists
     try {
